@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { mirrorFeatureState, syncFeatureState } from '../services/piMirror';
+import { mirrorFeatureState } from '../services/piMirror';
 import { webRequest } from '../services/webClient';
 import { getApiBase } from '../utils/env';
 
@@ -232,6 +232,22 @@ async function fetchCrmState(): Promise<PiStateResponse> {
   });
   const payload = await response.json().catch(() => ({})) as PiStateResponse & { error?: string };
   if (!response.ok) throw new Error(payload.error || 'CRM data could not be loaded.');
+  return payload;
+}
+
+async function saveCrmState(snapshot: CrmSnapshot): Promise<PiStateResponse> {
+  const response = await fetch(`${getApiBase()}/api/v1/features/crm`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${authToken()}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ data: crmMirrorPayload(snapshot) }),
+    cache: 'no-store',
+  });
+  const payload = await response.json().catch(() => ({})) as PiStateResponse & { error?: string };
+  if (!response.ok) throw new Error(payload.error || 'CRM data could not be saved.');
   return payload;
 }
 
@@ -892,7 +908,7 @@ function commitSnapshot(
     persistSnapshot(nextSnapshot);
     if (mirror) {
       if (immediate) {
-        void syncFeatureState('crm', crmMirrorPayload(nextSnapshot)).catch((error) => {
+        void saveCrmState(nextSnapshot).catch((error) => {
           if (typeof console !== 'undefined') console.error('[CRM] immediate save failed', error);
         });
       } else {
@@ -1371,7 +1387,12 @@ export const useCrmStore = create<CrmState>((set, get) => ({
   flushChanges: async () => {
     try {
       const snapshot = normalizeSnapshot(get());
-      await syncFeatureState('crm', crmMirrorPayload(snapshot));
+      const response = await saveCrmState(snapshot);
+      const canonical = normalizeSnapshot(response.data, snapshot);
+      const personalView = readLocalView();
+      const nextSnapshot = { ...canonical, ...(personalView || {}), detailLeadId: snapshot.detailLeadId };
+      persistSnapshot(nextSnapshot);
+      set({ ...nextSnapshot, hydrationStatus: 'ready', hydrationError: null });
       set({ hydrationError: null });
       return true;
     } catch (error) {

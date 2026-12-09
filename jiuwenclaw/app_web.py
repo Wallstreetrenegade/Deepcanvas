@@ -1384,6 +1384,31 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
+        if parsed.path == "/api/v1/features/crm":
+            authenticated = self._authenticate_api_user()
+            if not authenticated:
+                return
+            auth, context = authenticated
+            try:
+                from jiuwenclaw.pi_agent import state as pi_state
+
+                body = self._read_json_body()
+                if body is None:
+                    return
+                data = body.get("data")
+                if not isinstance(data, dict):
+                    self._write_json(400, {"error": "CRM data must be an object."})
+                    return
+                pi_state.save_feature("crm", data)
+                # Return the canonical merged snapshot so the uploader knows
+                # the exact shared state is durable before reporting success.
+                self._write_json(200, {"feature": "crm", "data": pi_state.load_feature("crm", default={}), "ok": True})
+            except Exception:  # noqa: BLE001
+                self.logger.exception("CRM state save failed")
+                self._write_json(500, {"error": "CRM data could not be saved."})
+            finally:
+                auth.reset_current_user(context)
+            return
         if parsed.path in {"/api/v1/chat/sessions", "/api/v1/chat/respond"}:
             authenticated = self._authenticate_api_user()
             if not authenticated:

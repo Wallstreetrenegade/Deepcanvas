@@ -321,7 +321,9 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
   useEffect(() => {
     if (hydrationStatus !== 'ready') return;
     const refresh = () => void refreshFromServer();
-    const timer = window.setInterval(refresh, 15000);
+    // CRM is a shared workspace. Pull teammate uploads/edits quickly and keep
+    // this independent from the chat WebSocket connection.
+    const timer = window.setInterval(refresh, 3000);
     window.addEventListener('focus', refresh);
     return () => {
       window.clearInterval(timer);
