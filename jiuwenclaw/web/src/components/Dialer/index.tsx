@@ -291,21 +291,27 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
   };
   const connectRingCentral = async () => {
     setError("");
+    // Open the OAuth window directly from the click event. Waiting for the
+    // websocket request first causes browsers to classify window.open as an
+    // unsolicited popup, which leaves users stuck on the loading placeholder.
+    const popup = window.open(
+      "about:blank",
+      "deepcanvas-ringcentral",
+      "popup,width=560,height=760",
+    );
+    if (!popup) {
+      setError("Allow popups, then click Connect RingCentral again.");
+      return;
+    }
+    popup.document.title = "Connecting RingCentral";
+    popup.document.body.textContent = "Loading RingCentral authorization…";
     try {
       const result = await webRequest<{ authorizationUrl: string }>(
         "communications.ringcentral.connect",
         {},
         { timeoutMs: 12000 },
       );
-      const popup = window.open(
-        result.authorizationUrl,
-        "deepcanvas-ringcentral",
-        "popup,width=560,height=760",
-      );
-      if (!popup) {
-        setError("Allow popups, then click Connect RingCentral again.");
-        return;
-      }
+      popup.location.replace(result.authorizationUrl);
       oauthPopupRef.current = popup;
       const started = Date.now();
       const timer = window.setInterval(() => {
@@ -321,6 +327,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
         });
       }, 750);
     } catch (e) {
+      popup.close();
       setError(
         e instanceof Error
           ? e.message
