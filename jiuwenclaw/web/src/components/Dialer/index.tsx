@@ -90,6 +90,11 @@ interface RingCentralSession {
   unmute(): void;
   sendDtmf(value: string): void;
   transfer(target: string): Promise<void>;
+  warmTransfer(target: string, options?: { callerId?: string; timeout?: number }): Promise<{
+    complete(): Promise<void>;
+    cancel(): Promise<void>;
+    newSession: RingCentralSession;
+  }>;
   hold(): Promise<void>;
   unhold(): Promise<void>;
   changeInputDevice(id: string): Promise<void>;
@@ -178,6 +183,8 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
   const [teammates, setTeammates] = useState<Teammate[]>([]),
     [transferOpen, setTransferOpen] = useState(false),
     [transferring, setTransferring] = useState("");
+  const [transferDestination, setTransferDestination] = useState("");
+  const [warmTransferState, setWarmTransferState] = useState<"idle" | "calling" | "connected">("idle");
   const [incomingCall, setIncomingCall] = useState<Call | null>(null),
     [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]),
     [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
@@ -212,6 +219,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     ringCentralPhoneRef = useRef<WebPhone | null>(null),
     ringCentralPhoneCallerIdRef = useRef(""),
     ringCentralCallRef = useRef<RingCentralSession | null>(null),
+    warmTransferRef = useRef<{ complete(): Promise<void>; cancel(): Promise<void>; newSession: RingCentralSession } | null>(null),
     recordIdRef = useRef(""),
     connectedAtRef = useRef(0),
     audioRef = useRef<HTMLAudioElement>(null),
@@ -448,6 +456,9 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     setMuted(false);
     setHeld(false);
     setTransferOpen(false);
+    setTransferDestination("");
+    setWarmTransferState("idle");
+    warmTransferRef.current = null;
     void setPresence("available");
     if (recordIdRef.current)
       await webRequest(
@@ -781,6 +792,8 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     // authenticated Deep Canvas account actually changes.
     const authUserId = currentAuthUserId();
     if (activeAuthUserRef.current !== authUserId) {
+      void warmTransferRef.current?.cancel().catch(() => undefined);
+      warmTransferRef.current = null;
       void ringCentralCallRef.current?.hangup();
       void ringCentralPhoneRef.current?.dispose();
       ringCentralCallRef.current = null;
@@ -1019,6 +1032,11 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     stopRingback();
     const call = callRef.current;
     const ringCentralCall = ringCentralCallRef.current;
+    if (warmTransferRef.current) {
+      await warmTransferRef.current.cancel().catch(() => undefined);
+      warmTransferRef.current = null;
+      setWarmTransferState("idle");
+    }
     if (ringCentralCall) await ringCentralCall.hangup();
     else await call?.hangup();
     // Give the provider time to release its media/session before CRM is told
@@ -1103,6 +1121,97 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
       await handleTerminal("disconnected");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Call transfer failed.");
+    } finally {
+      setTransferring("");
+    }
+  };
+  const normalizedTransferDestination = () => {
+    const raw = transferDestination.trim();
+    if (/^\d{2,6}$/.test(raw)) return raw;
+    const phone = normalizePhone(raw);
+    return /^\+1[2-9]\d{9}$/.test(phone) ? phone : "";
+  };
+  const blindTransfer = async () => {
+    const call = ringCentralCallRef.current;
+    const destination = normalizedTransferDestination();
+    if (!call || !destination) {
+      setError("Enter a valid RingCentral extension or US/Canadian phone number.");
+      return;
+    }
+    setTransferring("custom");
+    setError("");
+    try {
+      await call.transfer(destination);
+      setStatus(`Transferred to ${formatPhone(destination)}`);
+      setTransferOpen(false);
+      await handleTerminal("disconnected");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Call transfer failed.");
+    } finally {
+      setTransferring("");
+    }
+  };
+  const startWarmTransfer = async () => {
+    const call = ringCentralCallRef.current;
+    const destination = normalizedTransferDestination();
+    if (!call || !destination) {
+      setError("Enter a valid RingCentral extension or US/Canadian phone number.");
+      return;
+    }
+    setTransferring("warm");
+    setWarmTransferState("calling");
+    setError("");
+    try {
+      const consultation = await call.warmTransfer(destination, { callerId: ringCentralCallerId, timeout: 15000 });
+      warmTransferRef.current = consultation;
+      setHeld(true);
+      setStatus(`Calling ${formatPhone(destination)} for a warm transfer…`);
+      consultation.newSession.on("answered", () => {
+        setWarmTransferState("connected");
+        setStatus(`Consulting with ${formatPhone(destination)} — complete or cancel transfer`);
+      });
+      consultation.newSession.on("failed", (reason) => {
+        setError(reason || "The transfer destination did not answer.");
+        void consultation.cancel().catch(() => undefined);
+        warmTransferRef.current = null;
+        setHeld(false);
+        setWarmTransferState("idle");
+        setStatus("Connected");
+      });
+    } catch (e) {
+      setWarmTransferState("idle");
+      setHeld(false);
+      setError(e instanceof Error ? e.message : "Warm transfer could not be started.");
+    } finally {
+      setTransferring("");
+    }
+  };
+  const completeWarmTransfer = async () => {
+    if (!warmTransferRef.current || warmTransferState !== "connected") return;
+    setTransferring("complete");
+    try {
+      await warmTransferRef.current.complete();
+      warmTransferRef.current = null;
+      setStatus(`Warm transfer completed to ${formatPhone(transferDestination)}`);
+      setTransferOpen(false);
+      await handleTerminal("disconnected");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Warm transfer could not be completed.");
+    } finally {
+      setTransferring("");
+    }
+  };
+  const cancelWarmTransfer = async () => {
+    if (!warmTransferRef.current) return;
+    setTransferring("cancel");
+    try {
+      await warmTransferRef.current.cancel();
+      warmTransferRef.current = null;
+      setWarmTransferState("idle");
+      setHeld(false);
+      setStatus("Connected");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Warm transfer could not be canceled.");
     } finally {
       setTransferring("");
     }
@@ -1361,7 +1470,33 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
           </div>
           {transferOpen ? (
             <section className="dc-dialer__transfer">
-              <strong>Transfer to teammate</strong>
+              <strong>Transfer call</strong>
+              {ringCentralCallRef.current ? (
+                <div className="dc-dialer__transfer-destination">
+                  <label>
+                    <span>Extension or phone number</span>
+                    <input
+                      value={transferDestination}
+                      onChange={(event) => setTransferDestination(event.target.value)}
+                      placeholder="Extension 102 or (512) 555-0123"
+                      disabled={warmTransferState !== "idle"}
+                    />
+                  </label>
+                  {warmTransferState === "idle" ? (
+                    <div>
+                      <button type="button" disabled={!transferDestination.trim() || Boolean(transferring)} onClick={() => void startWarmTransfer()}>Warm transfer</button>
+                      <button type="button" className="is-primary" disabled={!transferDestination.trim() || Boolean(transferring)} onClick={() => void blindTransfer()}>Transfer now</button>
+                    </div>
+                  ) : (
+                    <div>
+                      <button type="button" disabled={Boolean(transferring)} onClick={() => void cancelWarmTransfer()}>Cancel transfer</button>
+                      <button type="button" className="is-primary" disabled={warmTransferState !== "connected" || Boolean(transferring)} onClick={() => void completeWarmTransfer()}>{warmTransferState === "connected" ? "Complete transfer" : "Calling…"}</button>
+                    </div>
+                  )}
+                  <small>{warmTransferState === "connected" ? "The original caller is on hold while you speak with the recipient." : "Warm transfer lets you speak to the recipient first. Transfer now sends the caller immediately."}</small>
+                </div>
+              ) : null}
+              <strong className="dc-dialer__transfer-subhead">Available teammates</strong>
               {teammates.length ? (
                 teammates.map((item) => (
                   <button
