@@ -210,6 +210,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
   const clientRef = useRef<SignalWire | null>(null),
     callRef = useRef<Call | null>(null),
     ringCentralPhoneRef = useRef<WebPhone | null>(null),
+    ringCentralPhoneCallerIdRef = useRef(""),
     ringCentralCallRef = useRef<RingCentralSession | null>(null),
     recordIdRef = useRef(""),
     connectedAtRef = useRef(0),
@@ -511,8 +512,15 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     await loadDevices();
     return client;
   };
-  const ensureRingCentralPhone = async () => {
-    if (ringCentralPhoneRef.current) return ringCentralPhoneRef.current;
+  const ensureRingCentralPhone = async (callerId: string) => {
+    if (ringCentralPhoneRef.current && ringCentralPhoneCallerIdRef.current === callerId) {
+      return ringCentralPhoneRef.current;
+    }
+    if (ringCentralPhoneRef.current) {
+      await ringCentralPhoneRef.current.dispose();
+      ringCentralPhoneRef.current = null;
+      ringCentralPhoneCallerIdRef.current = "";
+    }
     // Ask the browser for its current default microphone before creating the
     // SIP phone. This clears stale device selections and produces a useful
     // error when a browser has no usable input device.
@@ -537,7 +545,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     }
     const credential = await webRequest<RingCentralCredentials>(
       "communications.ringcentral.webphone",
-      {},
+      { callerId },
       { timeoutMs: 20000 },
     );
     const phone = new WebPhone({ sipInfo: credential.sipInfo });
@@ -552,6 +560,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
       throw startError;
     }
     ringCentralPhoneRef.current = phone;
+    ringCentralPhoneCallerIdRef.current = callerId;
     await loadDevices();
     return phone;
   };
@@ -776,6 +785,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
       void ringCentralPhoneRef.current?.dispose();
       ringCentralCallRef.current = null;
       ringCentralPhoneRef.current = null;
+      ringCentralPhoneCallerIdRef.current = "";
       setRingCentralCallerIds([]);
       setRingCentralCallerId("");
       activeAuthUserRef.current = authUserId;
@@ -891,7 +901,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
       }
       if (started.mode === "ringcentral-browser") {
         setStatus("Connecting securely…");
-        const phone = await ensureRingCentralPhone();
+        const phone = await ensureRingCentralPhone(started.callerId);
         const outboundTimer = window.setTimeout(() => {
           if (ringCentralCallRef.current) return;
           setError("RingCentral did not start the call. Please try again.");

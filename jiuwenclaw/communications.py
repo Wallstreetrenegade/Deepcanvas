@@ -145,6 +145,18 @@ def _ensure_schema(con) -> None:  # noqa: ANN001
             code_verifier TEXT NOT NULL,
             expires_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS ringcentral_team_lines (
+            team_id TEXT NOT NULL,
+            connection_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            extension_id TEXT NOT NULL,
+            extension_name TEXT,
+            phone_number TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (team_id, connection_user_id),
+            UNIQUE (team_id, phone_number)
+        );
         CREATE TABLE IF NOT EXISTS aircall_connections (
             user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
             api_id TEXT NOT NULL,
@@ -310,8 +322,40 @@ def _ringcentral_owner_id(con, user_id: str) -> str:  # noqa: ANN001
     return shared_user_id if same_company else user_id
 
 
+def _ringcentral_team_lines(con, user_id: str) -> list[Any]:  # noqa: ANN001
+    """Return only managed lines belonging to the signed-in user's company."""
+    try:
+        rows = con.execute(
+            """SELECT lines.*, rc.access_token, rc.refresh_token, rc.expires_at,
+                      rc.account_id, rc.created_at AS connection_created_at
+               FROM team_members mine
+               JOIN ringcentral_team_lines lines ON lines.team_id = mine.team_id
+               JOIN ringcentral_connections rc ON rc.user_id = lines.connection_user_id
+               WHERE mine.user_id = ?
+               ORDER BY lines.sort_order, lines.phone_number""",
+            (user_id,),
+        ).fetchall()
+    except Exception:  # noqa: BLE001 - installations upgrading before Team Up schema
+        return []
+    if len(rows) < 2:
+        return list(rows)
+    offset = hashlib.sha256(user_id.encode("utf-8")).digest()[0] % len(rows)
+    return list(rows[offset:]) + list(rows[:offset])
+
+
 def _ringcentral_connection(con, user_id: str) -> dict[str, Any] | None:  # noqa: ANN001
     _ensure_schema(con)
+    managed = _ringcentral_team_lines(con, user_id)
+    if managed:
+        row = managed[0]
+        return {
+            "connected": True,
+            "managed": True,
+            "accountId": row["account_id"],
+            "extensionId": row["extension_id"],
+            "displayName": "Company RingCentral",
+            "phoneNumber": row["phone_number"],
+        }
     owner_id = _ringcentral_owner_id(con, user_id)
     row = con.execute("SELECT * FROM ringcentral_connections WHERE user_id = ?", (owner_id,)).fetchone()
     if not row:
@@ -459,6 +503,11 @@ def disconnect_ringcentral() -> dict[str, Any]:
     user = auth.require_current_user()
     with auth._connection() as con:  # noqa: SLF001
         _ensure_schema(con)
+        if _ringcentral_team_lines(con, user["id"]):
+            raise auth.AuthError(
+                "RingCentral is managed by your company.",
+                "RINGCENTRAL_SHARED_CONNECTION",
+            )
         owner_id = _ringcentral_owner_id(con, user["id"])
         if owner_id != user["id"]:
             raise auth.AuthError(
@@ -470,9 +519,12 @@ def disconnect_ringcentral() -> dict[str, Any]:
     return {"connected": False}
 
 
-def _ringcentral_access(con, user_id: str) -> tuple[str, Any]:  # noqa: ANN001
+def _ringcentral_access(con, user_id: str, phone_number: str = "") -> tuple[str, Any]:  # noqa: ANN001
     config = _require_ringcentral_config()
-    owner_id = _ringcentral_owner_id(con, user_id)
+    managed = _ringcentral_team_lines(con, user_id)
+    selected = next((row for row in managed if row["phone_number"] == phone_number), None) if phone_number else None
+    selected = selected or (managed[0] if managed else None)
+    owner_id = selected["connection_user_id"] if selected else _ringcentral_owner_id(con, user_id)
     row = con.execute("SELECT * FROM ringcentral_connections WHERE user_id = ?", (owner_id,)).fetchone()
     if not row:
         raise auth.AuthError("Connect RingCentral before placing this call.", "RINGCENTRAL_NOT_CONNECTED")
@@ -534,13 +586,14 @@ def _ringcentral_ringout(token: str, from_number: str, to_number: str) -> dict[s
         raise auth.AuthError(f"RingCentral could not start this call: {detail}", "RINGCENTRAL_CALL_FAILED") from exc
 
 
-def ringcentral_webphone_credentials() -> dict[str, Any]:
+def ringcentral_webphone_credentials(params: dict[str, Any] | None = None) -> dict[str, Any]:
     """Provision short-lived SIP credentials for the signed-in user's browser phone."""
     user = auth.require_current_user()
     config = _require_ringcentral_config()
+    caller_id = str((params or {}).get("callerId") or "").strip()
     with auth._connection() as con:  # noqa: SLF001
         _ensure_schema(con)
-        access, connection = _ringcentral_access(con, user["id"])
+        access, connection = _ringcentral_access(con, user["id"], caller_id)
     try:
         provision = _ringcentral_request(
             f"{config['server']}/restapi/v1.0/client-info/sip-provision",
@@ -715,6 +768,12 @@ def ringcentral_caller_ids() -> dict[str, Any]:
     user = auth.require_current_user()
     with auth._connection() as con:  # noqa: SLF001
         _ensure_schema(con)
+        managed = _ringcentral_team_lines(con, user["id"])
+        if managed:
+            choices = [{"phoneNumber": row["phone_number"],
+                        "label": row["extension_name"] or f"Extension {row['extension_id']}",
+                        "usageType": "DirectNumber"} for row in managed]
+            return {"callerIds": choices, "defaultCallerId": choices[0]["phoneNumber"]}
         access, connection = _ringcentral_access(con, user["id"])
     choices = _ringcentral_caller_ids_for_token(access)
     fallback = str(connection["phone_number"] or "")
@@ -937,10 +996,12 @@ def start_call(params: dict[str, Any]) -> dict[str, Any]:
     with auth._connection() as con:  # noqa: SLF001
         account = _personal_account(con, user)
         if provider == "ringcentral":
-            access_token, rc_connection = _ringcentral_access(con, user["id"])
-            choices = _ringcentral_caller_ids_for_token(access_token)
-            allowed = {item["phoneNumber"] for item in choices}
             requested_caller_id = str(params.get("callerId") or "").strip()
+            managed = _ringcentral_team_lines(con, user["id"])
+            access_token, rc_connection = _ringcentral_access(con, user["id"], requested_caller_id)
+            choices = ([{"phoneNumber": row["phone_number"]} for row in managed]
+                       if managed else _ringcentral_caller_ids_for_token(access_token))
+            allowed = {item["phoneNumber"] for item in choices}
             fallback = str(rc_connection["phone_number"] or "")
             from_number = requested_caller_id if requested_caller_id in allowed else (
                 choices[0]["phoneNumber"] if choices else fallback
@@ -1046,7 +1107,7 @@ def register_communications_handlers(channel: Any) -> None:
         await channel.send_response(ws, req_id, ok=True, payload=disconnect_ringcentral())
 
     async def ringcentral_webphone_handler(ws, req_id, params, session_id):  # noqa: ANN001, ARG001
-        await channel.send_response(ws, req_id, ok=True, payload=ringcentral_webphone_credentials())
+        await channel.send_response(ws, req_id, ok=True, payload=ringcentral_webphone_credentials(params or {}))
 
     async def ringcentral_caller_ids_handler(ws, req_id, params, session_id):  # noqa: ANN001, ARG001
         await channel.send_response(ws, req_id, ok=True, payload=ringcentral_caller_ids())
