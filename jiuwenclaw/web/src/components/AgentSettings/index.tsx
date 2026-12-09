@@ -58,7 +58,8 @@ type ModelCredential = {
   lastTestOk?: boolean | null;
 };
 
-type GoogleWorkspaceState = { configured: boolean; connected: boolean; email?: string; emailComposeEnabled?: boolean };
+type GoogleAccount = { id: string; email: string; connectedAt?: number; updatedAt?: number };
+type GoogleWorkspaceState = { configured: boolean; connected: boolean; email?: string; accounts?: GoogleAccount[]; emailComposeEnabled?: boolean };
 type AgentActivity = { tenantId: string; role: string; tool: string; capability: string; outcome: string; durationMs: number; createdAt: number };
 type AgentMemory = { id: string; kind: string; content: string; confidence: number; created_at: number; updated_at: number };
 
@@ -102,6 +103,7 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
   const [testing, setTesting] = useState(false);
   const [googleState, setGoogleState] = useState<GoogleWorkspaceState>({ configured: false, connected: false });
   const [connectingGoogle, setConnectingGoogle] = useState(false);
+  const [disconnectingGoogle, setDisconnectingGoogle] = useState('');
   const [activity, setActivity] = useState<AgentActivity[]>([]);
   const [memories, setMemories] = useState<AgentMemory[]>([]);
 
@@ -143,22 +145,25 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
     return () => { active = false; };
   }, [section]);
 
+  const loadGoogleState = async () => {
+    const response = await fetch(`${getApiBase()}/api/integrations/google-calendar/state`, {
+      headers: { Authorization: `Bearer ${authToken()}` }, cache: 'no-store',
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || 'Google connection status could not be loaded.');
+    setGoogleState(body);
+  };
+
   useEffect(() => {
     if (section !== 'connections') return;
     let active = true;
-    void fetch(`${getApiBase()}/api/integrations/google-calendar/state`, { headers: { Authorization: `Bearer ${authToken()}` } })
-      .then(async (response) => {
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.error || 'Google connection status could not be loaded.');
-        if (active) setGoogleState(body);
-      })
-      .catch((reason) => active && setError(reason instanceof Error ? reason.message : 'Google connection status could not be loaded.'));
+    void loadGoogleState().catch((reason) => active && setError(reason instanceof Error ? reason.message : 'Google connection status could not be loaded.'));
     const listener = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.data?.type !== 'deepcanvas:google-calendar') return;
       setConnectingGoogle(false);
       if (event.data.ok) {
-        setGoogleState((current) => ({ ...current, connected: true, emailComposeEnabled: true }));
-        setMessage('Google Calendar and Gmail connected.');
+        void loadGoogleState();
+        setMessage(event.data.message || 'Google account connected.');
       } else setError(event.data.message || 'Google Workspace connection failed.');
     };
     window.addEventListener('message', listener);
@@ -177,6 +182,24 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
     } catch (reason) {
       popup?.close(); setConnectingGoogle(false);
       setError(reason instanceof Error ? reason.message : 'Google connection could not be started.');
+    }
+  };
+
+  const disconnectGoogle = async (account: GoogleAccount) => {
+    if (!window.confirm(`Disconnect ${account.email}? This removes Deep Canvas access but does not delete any Google Calendar events.`)) return;
+    setDisconnectingGoogle(account.id); setError(''); setMessage('');
+    try {
+      const response = await fetch(`${getApiBase()}/api/integrations/google-calendar/connections/${encodeURIComponent(account.id)}`, {
+        method: 'DELETE', headers: { Authorization: `Bearer ${authToken()}` },
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || 'Google account could not be disconnected.');
+      await loadGoogleState();
+      setMessage(`${account.email} disconnected. No calendar events were deleted.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Google account could not be disconnected.');
+    } finally {
+      setDisconnectingGoogle('');
     }
   };
 
@@ -297,7 +320,13 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
             return <article className="agent-settings__card agent-settings__card--stack" key={connection.name}>
             <div className="agent-settings__card-top"><div className="agent-settings__card-icon"><Link2 size={20} /></div><span className="agent-settings__status">{isGoogle ? googleStatus : connection.status}</span></div>
             <div className="agent-settings__card-copy"><h2>{connection.name}</h2><p>{connection.description}</p></div>
-            <button className="btn" type="button" disabled={!isGoogle || !googleState.configured || connectingGoogle} onClick={isGoogle ? connectGoogle : undefined}>{isGoogle ? connectingGoogle ? 'Opening Google…' : googleState.connected ? 'Reconnect Google' : 'Connect Google' : 'Manage connection'}</button>
+            {isGoogle && (googleState.accounts || []).length > 0 && <div className="agent-settings__accounts">
+              {(googleState.accounts || []).map((account) => <div className="agent-settings__account" key={account.id}>
+                <div><strong>{account.email}</strong><span>Calendar and Gmail connected</span></div>
+                <button className="btn agent-settings__danger" type="button" disabled={disconnectingGoogle === account.id} onClick={() => void disconnectGoogle(account)}>{disconnectingGoogle === account.id ? 'Disconnecting...' : 'Disconnect'}</button>
+              </div>)}
+            </div>}
+            <button className="btn" type="button" disabled={!isGoogle || !googleState.configured || connectingGoogle} onClick={isGoogle ? connectGoogle : undefined}>{isGoogle ? connectingGoogle ? 'Opening Google…' : googleState.connected ? 'Add another Google account' : 'Connect Google account' : 'Manage connection'}</button>
           </article>})}
           <div className="agent-settings__info"><ShieldCheck size={20} /><div><strong>Tenant-safe connections</strong><p>Each company will authorize its own services. Connection tokens will never be shared across tenants.</p></div></div>
         </div>

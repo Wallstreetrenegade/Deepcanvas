@@ -10,6 +10,7 @@ interface GoogleCalendarState {
   configured: boolean;
   connected: boolean;
   email?: string;
+  accounts?: Array<{ id: string; email: string }>;
 }
 
 interface CalendarDraft {
@@ -204,7 +205,10 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
           <button className="feature-kanban__ghost-button" onClick={() => setMonth(new Date(new Date().getFullYear(), new Date().getMonth(), 1))}>Today</button>
           <button className="feature-kanban__ghost-button" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}>Next</button>
           {google.connected ? (
-            <button className="feature-kanban__primary-button" disabled={syncing} onClick={() => void syncGoogle()}>{syncing ? 'Syncing...' : `Sync Google${google.email ? ` (${google.email})` : ''}`}</button>
+            <>
+              <button className="feature-kanban__primary-button" disabled={syncing} onClick={() => void syncGoogle()}>{syncing ? 'Syncing...' : `Sync ${google.accounts?.length || 1} Google account${(google.accounts?.length || 1) === 1 ? '' : 's'}`}</button>
+              <button className="feature-kanban__ghost-button" disabled={!google.configured} onClick={() => void connectGoogle()}>Add Google account</button>
+            </>
           ) : (
             <button className="feature-kanban__primary-button" disabled={!google.configured} onClick={() => void connectGoogle()}>{google.configured ? 'Connect Google Calendar' : 'Google setup required'}</button>
           )}
@@ -213,6 +217,7 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
       </div>
 
       {message ? <div className="feature-kanban__calendar-message">{message}</div> : null}
+      {google.connected && google.accounts?.length ? <div className="feature-kanban__calendar-message">Connected calendars: {google.accounts.map((account) => account.email).join(', ')}. Disconnect accounts in Settings &gt; Connections.</div> : null}
       {!google.configured ? <div className="feature-kanban__calendar-message">Built-in calendar is ready. Google connection requires server credentials before the first connection.</div> : null}
 
       <div className="feature-kanban__calendar-weekdays">

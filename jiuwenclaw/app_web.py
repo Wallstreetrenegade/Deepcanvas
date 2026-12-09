@@ -1645,6 +1645,24 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
 
     def do_DELETE(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/api/integrations/google-calendar/connections/"):
+            authenticated = self._authenticate_api_user()
+            if not authenticated:
+                return
+            auth, context = authenticated
+            try:
+                from jiuwenclaw.google_calendar import disconnect_account
+
+                connection_id = unquote(parsed.path.rsplit("/", 1)[-1]).strip()
+                self._write_json(200, disconnect_account(connection_id))
+            except ValueError as exc:
+                self._write_json(404, {"error": str(exc)})
+            except Exception:  # noqa: BLE001
+                self.logger.exception("Google Calendar disconnect request failed")
+                self._write_json(500, {"error": "Google account could not be disconnected."})
+            finally:
+                auth.reset_current_user(context)
+            return
         if parsed.path.startswith("/api/v1/agent/memory/"):
             authenticated = self._authenticate_api_user()
             if not authenticated:

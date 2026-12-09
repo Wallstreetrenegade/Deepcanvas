@@ -31,6 +31,11 @@
 .agent-settings__danger { color: var(--danger); border-color: var(--border-danger); }
 .agent-settings__connection-summary { display: flex; align-items: center; gap: .55rem; color: var(--muted); font-size: .8rem; }
 .agent-settings__connection-summary svg { color: var(--accent); }
+.agent-settings__accounts { display: grid; gap: .55rem; }
+.agent-settings__account { display: flex; align-items: center; justify-content: space-between; gap: .75rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--secondary); padding: .7rem .75rem; }
+.agent-settings__account > div { display: grid; min-width: 0; gap: .15rem; }
+.agent-settings__account strong { overflow: hidden; color: var(--text-strong); font-size: .82rem; text-overflow: ellipsis; white-space: nowrap; }
+.agent-settings__account span { color: var(--muted); font-size: .7rem; }
 .agent-settings__subheading { margin: 0 0 .8rem; color: var(--text-strong); font-size: 1rem; }
 .agent-settings__activity { display: grid; gap: 18px; }
 .agent-settings__activity-list { display: grid; gap: 8px; }

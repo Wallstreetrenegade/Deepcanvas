@@ -17,9 +17,11 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from jiuwenclaw import auth
+from jiuwenclaw import auth, database
 
 _SCOPES = (
+    "openid",
+    "email",
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.compose",
@@ -111,6 +113,55 @@ def _schema(con) -> None:  # noqa: ANN001
             ON google_calendar_audit(user_id, created_at DESC);
         """
     )
+    if database.is_postgres():
+        columns = {str(row["column_name"]) for row in con.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='google_calendar_connections'"
+        ).fetchall()}
+    else:
+        columns = {str(row["name"]) for row in con.execute("PRAGMA table_info(google_calendar_connections)").fetchall()}
+    if "id" not in columns:
+        # The original table allowed only one Google account per Deep Canvas
+        # user. Migrate it in place without discarding the existing grant.
+        if database.is_postgres():
+            con.executescript(
+                """
+                ALTER TABLE google_calendar_connections ADD COLUMN id TEXT;
+                UPDATE google_calendar_connections
+                   SET id = md5(random()::text || clock_timestamp()::text || user_id);
+                ALTER TABLE google_calendar_connections DROP CONSTRAINT google_calendar_connections_pkey;
+                ALTER TABLE google_calendar_connections ALTER COLUMN id SET NOT NULL;
+                ALTER TABLE google_calendar_connections ADD PRIMARY KEY (id);
+                ALTER TABLE google_calendar_connections ALTER COLUMN email SET DEFAULT '';
+                UPDATE google_calendar_connections SET email='' WHERE email IS NULL;
+                ALTER TABLE google_calendar_connections ALTER COLUMN email SET NOT NULL;
+                CREATE INDEX idx_google_calendar_connections_user
+                    ON google_calendar_connections(user_id, created_at);
+                """
+            )
+        else:
+            con.executescript(
+                """
+                ALTER TABLE google_calendar_connections RENAME TO google_calendar_connections_single;
+                CREATE TABLE google_calendar_connections (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    access_token TEXT NOT NULL,
+                    refresh_token TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    email TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                INSERT INTO google_calendar_connections
+                    (id,user_id,access_token,refresh_token,expires_at,email,created_at,updated_at)
+                SELECT lower(hex(randomblob(16))),user_id,access_token,refresh_token,expires_at,
+                       coalesce(email,''),created_at,updated_at
+                  FROM google_calendar_connections_single;
+                DROP TABLE google_calendar_connections_single;
+                CREATE INDEX idx_google_calendar_connections_user
+                    ON google_calendar_connections(user_id, created_at);
+                """
+            )
     con.commit()
 
 
@@ -147,14 +198,54 @@ def _json_request(url: str, token: str, payload: dict[str, Any] | None, method: 
         raise auth.AuthError(f"Google Calendar request failed: {detail[:300]}", "GOOGLE_CALENDAR_ERROR") from exc
 
 
-def connection_state() -> dict[str, Any]:
-    user = auth.require_current_user()
+def _google_account_email(token: str) -> str:
+    try:
+        profile = _request("https://www.googleapis.com/oauth2/v2/userinfo", token=token)
+        email = str(profile.get("email") or "").strip().lower()
+    except auth.AuthError:
+        email = ""
+    if email:
+        return email
+    gmail_profile = _request("https://gmail.googleapis.com/gmail/v1/users/me/profile", token=token)
+    return str(gmail_profile.get("emailAddress") or "").strip().lower()
+
+
+def _backfill_connection_emails(user_id: str) -> None:
+    """Label grants created before multi-account identity tracking was added."""
     with auth._connection() as con:  # noqa: SLF001
         _schema(con)
-        row = con.execute("SELECT email FROM google_calendar_connections WHERE user_id=?", (user["id"],)).fetchone()
+        connection_ids = [row["id"] for row in con.execute(
+            "SELECT id FROM google_calendar_connections WHERE user_id=? AND (email='' OR email IS NULL)", (user_id,),
+        ).fetchall()]
+    for connection_id in connection_ids:
+        try:
+            email = _google_account_email(_access_token(user_id, connection_id))
+            if not email:
+                continue
+            with auth._connection() as con:  # noqa: SLF001
+                _schema(con)
+                con.execute("UPDATE google_calendar_connections SET email=?,updated_at=? WHERE id=? AND user_id=?",
+                            (email, int(time.time()), connection_id, user_id))
+                con.commit()
+        except Exception:
+            continue
+
+
+def connection_state() -> dict[str, Any]:
+    user = auth.require_current_user()
+    _backfill_connection_emails(user["id"])
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        rows = con.execute(
+            "SELECT id,email,created_at,updated_at FROM google_calendar_connections WHERE user_id=? ORDER BY created_at,id",
+            (user["id"],),
+        ).fetchall()
         capabilities = con.execute("SELECT scopes FROM google_workspace_capabilities WHERE user_id=?", (user["id"],)).fetchone()
     scopes = str(capabilities["scopes"] if capabilities else "")
-    return {"configured": all(_config().values()), "connected": bool(row), "email": row["email"] if row else "",
+    accounts = [{"id": row["id"], "email": row["email"] or "Google account",
+                 "connectedAt": row["created_at"], "updatedAt": row["updated_at"]} for row in rows]
+    return {"configured": all(_config().values()), "connected": bool(accounts),
+            "email": accounts[0]["email"] if accounts else "", "accounts": accounts,
             "emailComposeEnabled": "gmail.compose" in scopes}
 
 
@@ -171,7 +262,7 @@ def create_authorization() -> dict[str, str]:
     query = urllib.parse.urlencode({
         "client_id": config["client_id"], "redirect_uri": config["redirect_uri"],
         "response_type": "code", "scope": " ".join(_SCOPES), "access_type": "offline",
-        "prompt": "consent", "include_granted_scopes": "true", "state": state,
+        "prompt": "consent select_account", "include_granted_scopes": "true", "state": state,
     })
     return {"authorizationUrl": f"https://accounts.google.com/o/oauth2/v2/auth?{query}"}
 
@@ -198,28 +289,45 @@ def complete_authorization(query: dict[str, list[str]]) -> tuple[bool, str]:
     refresh = str(tokens.get("refresh_token") or "")
     if not access or not refresh:
         return False, "Google did not return offline Workspace access. Please reconnect."
+    account_email = _google_account_email(access)
+    connection_id = secrets.token_hex(16)
+    _backfill_connection_emails(row["user_id"])
     with auth._connection() as con:  # noqa: SLF001
         _schema(con)
-        con.execute(
-            """INSERT INTO google_calendar_connections(user_id,access_token,refresh_token,expires_at,email,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET access_token=excluded.access_token,
-            refresh_token=excluded.refresh_token,expires_at=excluded.expires_at,email=excluded.email,updated_at=excluded.updated_at""",
-            (row["user_id"], _encrypt(access), _encrypt(refresh), now + int(tokens.get("expires_in") or 3600), "", now, now),
-        )
+        existing = con.execute(
+            "SELECT id FROM google_calendar_connections WHERE user_id=? AND lower(email)=lower(?)",
+            (row["user_id"], account_email),
+        ).fetchone() if account_email else None
+        if existing:
+            connection_id = existing["id"]
+            con.execute(
+                "UPDATE google_calendar_connections SET access_token=?,refresh_token=?,expires_at=?,email=?,updated_at=? WHERE id=? AND user_id=?",
+                (_encrypt(access), _encrypt(refresh), now + int(tokens.get("expires_in") or 3600), account_email, now,
+                 connection_id, row["user_id"]),
+            )
+        else:
+            con.execute(
+                "INSERT INTO google_calendar_connections(id,user_id,access_token,refresh_token,expires_at,email,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                (connection_id, row["user_id"], _encrypt(access), _encrypt(refresh),
+                 now + int(tokens.get("expires_in") or 3600), account_email, now, now),
+            )
         con.execute(
             """INSERT INTO google_workspace_capabilities(user_id,scopes,updated_at) VALUES(?,?,?)
                ON CONFLICT(user_id) DO UPDATE SET scopes=excluded.scopes,updated_at=excluded.updated_at""",
             (row["user_id"], " ".join(_SCOPES), now),
         )
         con.commit()
-    return True, "Google Calendar and Gmail connected, including controlled email drafting and sending."
+    return True, f"{account_email or 'Google account'} connected. You can add another account or disconnect it at any time."
 
 
-def _access_token(user_id: str) -> str:
+def _access_token(user_id: str, connection_id: str | None = None) -> str:
     config = _require_config()
     with auth._connection() as con:  # noqa: SLF001
         _schema(con)
-        row = con.execute("SELECT * FROM google_calendar_connections WHERE user_id=?", (user_id,)).fetchone()
+        row = con.execute(
+            "SELECT * FROM google_calendar_connections WHERE user_id=? AND (? IS NULL OR id=?) ORDER BY created_at,id LIMIT 1",
+            (user_id, connection_id, connection_id),
+        ).fetchone()
         if not row:
             raise auth.AuthError("Connect Google Calendar first.", "GOOGLE_CALENDAR_NOT_CONNECTED")
         if row["expires_at"] > int(time.time()) + 60:
@@ -229,8 +337,8 @@ def _access_token(user_id: str) -> str:
             "refresh_token": _decrypt(row["refresh_token"]), "grant_type": "refresh_token",
         })
         access = str(tokens.get("access_token") or "")
-        con.execute("UPDATE google_calendar_connections SET access_token=?,expires_at=?,updated_at=? WHERE user_id=?",
-                    (_encrypt(access), int(time.time()) + int(tokens.get("expires_in") or 3600), int(time.time()), user_id))
+        con.execute("UPDATE google_calendar_connections SET access_token=?,expires_at=?,updated_at=? WHERE id=? AND user_id=?",
+                    (_encrypt(access), int(time.time()) + int(tokens.get("expires_in") or 3600), int(time.time()), row["id"], user_id))
         con.commit()
         return access
 
@@ -238,10 +346,23 @@ def _access_token(user_id: str) -> str:
 def _raw_events(user_id: str, time_min: str, time_max: str, max_results: int = 500) -> list[dict[str, Any]]:
     if not time_min or not time_max:
         raise ValueError("Calendar time_min and time_max are required")
-    token = _access_token(user_id)
     query = urllib.parse.urlencode({"timeMin": time_min, "timeMax": time_max, "singleEvents": "true", "orderBy": "startTime", "maxResults": max(1, min(max_results, 2500))})
-    payload = _request(f"https://www.googleapis.com/calendar/v3/calendars/primary/events?{query}", token=token)
-    return [event for event in payload.get("items", []) if isinstance(event, dict) and event.get("status") != "cancelled"]
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        accounts = con.execute("SELECT id,email FROM google_calendar_connections WHERE user_id=? ORDER BY created_at,id", (user_id,)).fetchall()
+    if not accounts:
+        raise auth.AuthError("Connect Google Calendar first.", "GOOGLE_CALENDAR_NOT_CONNECTED")
+    events: list[dict[str, Any]] = []
+    for account in accounts:
+        token = _access_token(user_id, account["id"])
+        payload = _request(f"https://www.googleapis.com/calendar/v3/calendars/primary/events?{query}", token=token)
+        for event in payload.get("items", []):
+            if isinstance(event, dict) and event.get("status") != "cancelled":
+                event = dict(event)
+                event["_deepcanvas_connection_id"] = account["id"]
+                event["_deepcanvas_account_email"] = account["email"]
+                events.append(event)
+    return events
 
 
 def _event_item(event: dict[str, Any]) -> dict[str, Any] | None:
@@ -256,21 +377,64 @@ def _event_item(event: dict[str, Any]) -> dict[str, Any] | None:
         {"email": str(item.get("email") or ""), "displayName": str(item.get("displayName") or ""), "responseStatus": str(item.get("responseStatus") or "")}
         for item in event.get("attendees", []) if isinstance(item, dict) and item.get("email")
     ]
+    connection_id = str(event.get("_deepcanvas_connection_id") or "")
+    event_id = str(event.get("id") or "")
+    routed_id = f"{connection_id}:{event_id}" if connection_id else event_id
     return {
-        "id": f"google_{event.get('id', '')}", "title": event.get("summary") or "Untitled event",
+        "id": f"google_{routed_id}", "title": event.get("summary") or "Untitled event",
         "notes": event.get("description") or "", "kind": "event", "date": start_value[:10],
         "startTime": "" if all_day else start_value[11:16], "endTime": "" if all_day else end_value[11:16],
         "start": start_value, "end": end_value, "allDay": all_day, "location": event.get("location") or "",
         "attendees": attendees, "meetingUrl": event.get("hangoutLink") or "",
-        "googleEventId": event.get("id"), "googleHtmlLink": event.get("htmlLink"),
+        "googleEventId": routed_id, "googleHtmlLink": event.get("htmlLink"),
+        "googleConnectionId": connection_id, "googleAccountEmail": event.get("_deepcanvas_account_email") or "",
         "createdAt": event.get("created") or "", "updatedAt": event.get("updated") or "",
     }
+
+
+def _routed_event_id(value: str) -> tuple[str | None, str]:
+    """Split a public account-aware event id while accepting legacy bare ids."""
+    raw = str(value or "").strip()
+    connection_id, separator, event_id = raw.partition(":")
+    return (connection_id, event_id) if separator and connection_id and event_id else (None, raw)
+
+
+def _account_token(user_id: str, connection_id: str | None) -> str:
+    return _access_token(user_id, connection_id) if connection_id else _access_token(user_id)
 
 
 def list_events(time_min: str, time_max: str) -> dict[str, Any]:
     user = auth.require_current_user()
     items = [item for event in _raw_events(user["id"], time_min, time_max) if (item := _event_item(event))]
     return {"items": items}
+
+
+def disconnect_account(connection_id: str) -> dict[str, Any]:
+    """Remove one user's authorization without deleting any Google events."""
+    user = auth.require_current_user()
+    connection_id = str(connection_id or "").strip()
+    if not connection_id:
+        raise ValueError("A Google account connection is required")
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        row = con.execute(
+            "SELECT refresh_token,email FROM google_calendar_connections WHERE id=? AND user_id=?",
+            (connection_id, user["id"]),
+        ).fetchone()
+        if not row:
+            raise ValueError("Google account connection was not found")
+        refresh_token = _decrypt(row["refresh_token"])
+        email = str(row["email"] or "Google account")
+        con.execute("DELETE FROM google_calendar_connections WHERE id=? AND user_id=?", (connection_id, user["id"]))
+        remaining = con.execute("SELECT count(*) AS total FROM google_calendar_connections WHERE user_id=?", (user["id"],)).fetchone()
+        if not remaining or int(remaining["total"]) == 0:
+            con.execute("DELETE FROM google_workspace_capabilities WHERE user_id=?", (user["id"],))
+        con.commit()
+    try:
+        _request("https://oauth2.googleapis.com/revoke", data={"token": refresh_token}, method="POST")
+    except Exception:  # Revocation is best-effort; local access is already removed.
+        pass
+    return {"ok": True, "disconnected": connection_id, "email": email}
 
 
 def search_emails(query: str, max_results: int = 10) -> dict[str, Any]:
@@ -593,7 +757,8 @@ def suggest_open_slots(params: dict[str, Any]) -> dict[str, Any]:
 
 def create_event(params: dict[str, Any]) -> dict[str, Any]:
     user = auth.require_current_user()
-    token = _access_token(user["id"])
+    connection_id = str(params.get("googleConnectionId") or "").strip() or None
+    token = _account_token(user["id"], connection_id)
     start, end = _event_times(params)
     if (not bool(params.get("allDay", True)) and bool(params.get("checkConflicts", False))
             and not bool(params.get("allowConflict", False))):
@@ -615,6 +780,8 @@ def create_event(params: dict[str, Any]) -> dict[str, Any]:
     query = "?conferenceDataVersion=1&sendUpdates=all" if conference or payload["attendees"] else ""
     try:
         event = _json_request(f"https://www.googleapis.com/calendar/v3/calendars/primary/events{query}", token, payload)
+        if connection_id:
+            event["_deepcanvas_connection_id"] = connection_id
         _sync_event_sources(params, event)
         _audit_calendar(user["id"], "create", str(event.get("id") or ""), payload["summary"], "success",
                         "crm" if params.get("leadId") else "kanban" if params.get("taskId") else "",
@@ -629,11 +796,12 @@ def create_event(params: dict[str, Any]) -> dict[str, Any]:
 
 def propose_event_change(params: dict[str, Any]) -> dict[str, Any]:
     user = auth.require_current_user()
-    event_id = str(params.get("eventId") or "").strip()
+    routed_event_id = str(params.get("eventId") or "").strip()
+    connection_id, event_id = _routed_event_id(routed_event_id)
     action = str(params.get("action") or "").strip().lower()
     if not event_id or action not in {"reschedule", "cancel"}:
         raise ValueError("eventId and action (reschedule or cancel) are required")
-    token = _access_token(user["id"])
+    token = _account_token(user["id"], connection_id)
     current = _request(f"https://www.googleapis.com/calendar/v3/calendars/primary/events/{urllib.parse.quote(event_id, safe='')}", token=token)
     payload: dict[str, Any] = {}
     if action == "reschedule":
@@ -642,7 +810,7 @@ def propose_event_change(params: dict[str, Any]) -> dict[str, Any]:
                                            "timeZone": payload["start"]["timeZone"], "excludeEventId": event_id})
     else:
         availability = None
-    preview = {"action": action, "eventId": event_id, "title": current.get("summary") or "Untitled event",
+    preview = {"action": action, "eventId": routed_event_id, "title": current.get("summary") or "Untitled event",
                "currentStart": current.get("start"), "currentEnd": current.get("end"),
                "newStart": payload.get("start"), "newEnd": payload.get("end"),
                "conflicts": availability.get("conflicts", []) if availability else []}
@@ -653,7 +821,7 @@ def propose_event_change(params: dict[str, Any]) -> dict[str, Any]:
         con.execute("DELETE FROM google_calendar_change_confirmations WHERE expires_at<? OR user_id=?", (now, user["id"]))
         con.execute(
             "INSERT INTO google_calendar_change_confirmations(token_hash,user_id,action,event_id,payload_json,preview_json,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
-            (hashlib.sha256(confirmation_token.encode()).hexdigest(), user["id"], action, event_id,
+            (hashlib.sha256(confirmation_token.encode()).hexdigest(), user["id"], action, routed_event_id,
              json.dumps(payload), json.dumps(preview), now + 900, now),
         )
         con.commit()
@@ -675,8 +843,9 @@ def confirm_event_change(confirmation_token: str) -> dict[str, Any]:
         con.commit()
         if deleted.rowcount != 1:
             raise ValueError("Calendar confirmation was already used")
-    token = _access_token(user["id"])
-    event_url = f"https://www.googleapis.com/calendar/v3/calendars/primary/events/{urllib.parse.quote(str(row['event_id']), safe='')}?sendUpdates=all"
+    connection_id, event_id = _routed_event_id(str(row["event_id"]))
+    token = _account_token(user["id"], connection_id)
+    event_url = f"https://www.googleapis.com/calendar/v3/calendars/primary/events/{urllib.parse.quote(event_id, safe='')}?sendUpdates=all"
     preview = json.loads(row["preview_json"])
     try:
         if row["action"] == "cancel":
@@ -685,6 +854,8 @@ def confirm_event_change(confirmation_token: str) -> dict[str, Any]:
             result = {"ok": True, "cancelled": True, "eventId": row["event_id"]}
         else:
             event = _json_request(event_url, token, json.loads(row["payload_json"]), method="PATCH")
+            if connection_id:
+                event["_deepcanvas_connection_id"] = connection_id
             _sync_changed_event(str(row["event_id"]), event)
             result = {"ok": True, "rescheduled": True, "event": _event_item(event)}
         _audit_calendar(user["id"], str(row["action"]), str(row["event_id"]), str(preview.get("title") or ""), "success")
