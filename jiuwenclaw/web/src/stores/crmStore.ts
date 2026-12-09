@@ -221,6 +221,10 @@ interface PowerDialerMutationResponse extends PiStateResponse {
 }
 
 let crmWritesInFlight = 0;
+let crmLocalRevision = 0;
+let powerDialerMutationChain: Promise<void> = Promise.resolve();
+const powerDialerPendingLeadIds = new Set<string>();
+let powerDialerClearPending = false;
 
 function authToken(): string {
   if (typeof window === 'undefined') return '';
@@ -262,7 +266,7 @@ async function saveCrmState(snapshot: CrmSnapshot): Promise<PiStateResponse> {
   }
 }
 
-async function mutatePowerDialerQueue(action: 'add' | 'remove' | 'clear', leadIds: string[]): Promise<PowerDialerMutationResponse> {
+async function sendPowerDialerMutation(action: 'add' | 'remove' | 'clear', leadIds: string[]): Promise<PowerDialerMutationResponse> {
   crmWritesInFlight += 1;
   try {
     const response = await fetch(`${getApiBase()}/api/v1/features/crm/power-dialer`, {
@@ -281,6 +285,19 @@ async function mutatePowerDialerQueue(action: 'add' | 'remove' | 'clear', leadId
   } finally {
     crmWritesInFlight -= 1;
   }
+}
+
+function mutatePowerDialerQueue(action: 'add' | 'remove' | 'clear', leadIds: string[]): Promise<PowerDialerMutationResponse> {
+  let resolveResult!: (value: PowerDialerMutationResponse) => void;
+  let rejectResult!: (reason: unknown) => void;
+  const result = new Promise<PowerDialerMutationResponse>((resolve, reject) => {
+    resolveResult = resolve;
+    rejectResult = reject;
+  });
+  powerDialerMutationChain = powerDialerMutationChain
+    .then(async () => resolveResult(await sendPowerDialerMutation(action, leadIds)))
+    .catch((error) => rejectResult(error));
+  return result;
 }
 
 export const CRM_STAGE_OPTIONS: CrmLeadStage[] = ['new', 'nurturing', 'follow-up', 'qualified', 'contacted', 'set appointment', 'close appointment', 'proposal', 'negotiation', 'won', 'lost', 'closed', 'stale'];
@@ -1393,8 +1410,12 @@ export const useCrmStore = create<CrmState>((set, get) => ({
     // canonical team snapshot without blanking the CRM or changing the user's
     // personal filters/sort while they are working.
     if (get().hydrationStatus !== 'ready' || crmWritesInFlight > 0) return;
+    const revisionAtStart = crmLocalRevision;
     try {
       const response = await fetchCrmState();
+      // A request that began before a local queue click is stale even if it
+      // finishes later. Never let it visually undo the user's latest action.
+      if (revisionAtStart !== crmLocalRevision || crmWritesInFlight > 0) return;
       const remoteSnapshot = normalizeSnapshot(response?.data, createDefaultSnapshot());
       const personalView = readLocalView();
       const current = get();
@@ -1819,35 +1840,59 @@ export const useCrmStore = create<CrmState>((set, get) => ({
   },
 
   addLeadToPowerDialer: (leadId) => {
+    if (powerDialerPendingLeadIds.has(leadId) || powerDialerClearPending) return;
+    powerDialerPendingLeadIds.add(leadId);
+    crmLocalRevision += 1;
+    const actionRevision = crmLocalRevision;
     commitSnapshot(set, (state) => {
       if (state.powerDialerLeadIds.includes(leadId) || !state.leads.some((lead) => lead.id === leadId && lead.phone.trim())) return state;
       return { ...state, powerDialerLeadIds: [...state.powerDialerLeadIds, leadId] };
     }, false);
     void mutatePowerDialerQueue('add', [leadId]).then((response) => {
-      set({ powerDialerLeadIds: response.powerDialerLeadIds ?? get().powerDialerLeadIds, hydrationError: null });
+      if (actionRevision === crmLocalRevision) {
+        set({ powerDialerLeadIds: response.powerDialerLeadIds ?? get().powerDialerLeadIds, hydrationError: null });
+      }
     }).catch((error) => {
       set({ hydrationError: error instanceof Error ? error.message : 'Power dialer queue save failed' });
+    }).finally(() => {
+      powerDialerPendingLeadIds.delete(leadId);
     });
   },
 
   removeLeadFromPowerDialer: (leadId) => {
+    if (powerDialerPendingLeadIds.has(leadId) || powerDialerClearPending) return;
+    powerDialerPendingLeadIds.add(leadId);
+    crmLocalRevision += 1;
+    const actionRevision = crmLocalRevision;
     commitSnapshot(set, (state) => ({
       ...state,
       powerDialerLeadIds: state.powerDialerLeadIds.filter((id) => id !== leadId),
     }), false);
     void mutatePowerDialerQueue('remove', [leadId]).then((response) => {
-      set({ powerDialerLeadIds: response.powerDialerLeadIds ?? get().powerDialerLeadIds, hydrationError: null });
+      if (actionRevision === crmLocalRevision) {
+        set({ powerDialerLeadIds: response.powerDialerLeadIds ?? get().powerDialerLeadIds, hydrationError: null });
+      }
     }).catch((error) => {
       set({ hydrationError: error instanceof Error ? error.message : 'Power dialer queue save failed' });
+    }).finally(() => {
+      powerDialerPendingLeadIds.delete(leadId);
     });
   },
 
   clearPowerDialer: () => {
+    if (powerDialerClearPending || powerDialerPendingLeadIds.size > 0) return;
+    powerDialerClearPending = true;
+    crmLocalRevision += 1;
+    const actionRevision = crmLocalRevision;
     commitSnapshot(set, (state) => ({ ...state, powerDialerLeadIds: [] }), false);
     void mutatePowerDialerQueue('clear', []).then((response) => {
-      set({ powerDialerLeadIds: response.powerDialerLeadIds ?? [], hydrationError: null });
+      if (actionRevision === crmLocalRevision) {
+        set({ powerDialerLeadIds: response.powerDialerLeadIds ?? [], hydrationError: null });
+      }
     }).catch((error) => {
       set({ hydrationError: error instanceof Error ? error.message : 'Power dialer queue save failed' });
+    }).finally(() => {
+      powerDialerClearPending = false;
     });
   },
 
