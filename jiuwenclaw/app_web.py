@@ -1384,6 +1384,32 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
+        if parsed.path == "/api/v1/features/crm/power-dialer":
+            authenticated = self._authenticate_api_user()
+            if not authenticated:
+                return
+            auth, context = authenticated
+            try:
+                from jiuwenclaw.pi_agent import state as pi_state
+
+                body = self._read_json_body()
+                if body is None:
+                    return
+                action = str(body.get("action") or "").strip().lower()
+                lead_ids = body.get("leadIds")
+                if action not in {"add", "remove", "clear"} or not isinstance(lead_ids, list):
+                    self._write_json(400, {"error": "A valid queue action and leadIds array are required."})
+                    return
+                result = pi_state.mutate_crm_power_dialer(action, lead_ids)
+                self._write_json(200, {"ok": True, **result})
+            except ValueError as exc:
+                self._write_json(400, {"error": str(exc)})
+            except Exception:  # noqa: BLE001
+                self.logger.exception("Power dialer queue update failed")
+                self._write_json(500, {"error": "Power dialer queue could not be updated."})
+            finally:
+                auth.reset_current_user(context)
+            return
         if parsed.path == "/api/v1/features/crm":
             authenticated = self._authenticate_api_user()
             if not authenticated:

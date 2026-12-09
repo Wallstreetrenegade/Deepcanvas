@@ -216,6 +216,12 @@ interface PiStateResponse {
   data?: unknown;
 }
 
+interface PowerDialerMutationResponse extends PiStateResponse {
+  powerDialerLeadIds?: string[];
+}
+
+let crmWritesInFlight = 0;
+
 function authToken(): string {
   if (typeof window === 'undefined') return '';
   try {
@@ -236,19 +242,45 @@ async function fetchCrmState(): Promise<PiStateResponse> {
 }
 
 async function saveCrmState(snapshot: CrmSnapshot): Promise<PiStateResponse> {
-  const response = await fetch(`${getApiBase()}/api/v1/features/crm`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${authToken()}`,
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ data: crmMirrorPayload(snapshot) }),
-    cache: 'no-store',
-  });
-  const payload = await response.json().catch(() => ({})) as PiStateResponse & { error?: string };
-  if (!response.ok) throw new Error(payload.error || 'CRM data could not be saved.');
-  return payload;
+  crmWritesInFlight += 1;
+  try {
+    const response = await fetch(`${getApiBase()}/api/v1/features/crm`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authToken()}`,
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ data: crmMirrorPayload(snapshot) }),
+      cache: 'no-store',
+    });
+    const payload = await response.json().catch(() => ({})) as PiStateResponse & { error?: string };
+    if (!response.ok) throw new Error(payload.error || 'CRM data could not be saved.');
+    return payload;
+  } finally {
+    crmWritesInFlight -= 1;
+  }
+}
+
+async function mutatePowerDialerQueue(action: 'add' | 'remove' | 'clear', leadIds: string[]): Promise<PowerDialerMutationResponse> {
+  crmWritesInFlight += 1;
+  try {
+    const response = await fetch(`${getApiBase()}/api/v1/features/crm/power-dialer`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authToken()}`,
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ action, leadIds }),
+      cache: 'no-store',
+    });
+    const payload = await response.json().catch(() => ({})) as PowerDialerMutationResponse & { error?: string };
+    if (!response.ok) throw new Error(payload.error || 'Power dialer queue could not be updated.');
+    return payload;
+  } finally {
+    crmWritesInFlight -= 1;
+  }
 }
 
 export const CRM_STAGE_OPTIONS: CrmLeadStage[] = ['new', 'nurturing', 'follow-up', 'qualified', 'contacted', 'set appointment', 'close appointment', 'proposal', 'negotiation', 'won', 'lost', 'closed', 'stale'];
@@ -1360,7 +1392,7 @@ export const useCrmStore = create<CrmState>((set, get) => ({
     // Sheet imports and teammate edits happen outside this browser. Pull the
     // canonical team snapshot without blanking the CRM or changing the user's
     // personal filters/sort while they are working.
-    if (get().hydrationStatus !== 'ready') return;
+    if (get().hydrationStatus !== 'ready' || crmWritesInFlight > 0) return;
     try {
       const response = await fetchCrmState();
       const remoteSnapshot = normalizeSnapshot(response?.data, createDefaultSnapshot());
@@ -1790,6 +1822,11 @@ export const useCrmStore = create<CrmState>((set, get) => ({
     commitSnapshot(set, (state) => {
       if (state.powerDialerLeadIds.includes(leadId) || !state.leads.some((lead) => lead.id === leadId && lead.phone.trim())) return state;
       return { ...state, powerDialerLeadIds: [...state.powerDialerLeadIds, leadId] };
+    }, false);
+    void mutatePowerDialerQueue('add', [leadId]).then((response) => {
+      set({ powerDialerLeadIds: response.powerDialerLeadIds ?? get().powerDialerLeadIds, hydrationError: null });
+    }).catch((error) => {
+      set({ hydrationError: error instanceof Error ? error.message : 'Power dialer queue save failed' });
     });
   },
 
@@ -1797,11 +1834,21 @@ export const useCrmStore = create<CrmState>((set, get) => ({
     commitSnapshot(set, (state) => ({
       ...state,
       powerDialerLeadIds: state.powerDialerLeadIds.filter((id) => id !== leadId),
-    }));
+    }), false);
+    void mutatePowerDialerQueue('remove', [leadId]).then((response) => {
+      set({ powerDialerLeadIds: response.powerDialerLeadIds ?? get().powerDialerLeadIds, hydrationError: null });
+    }).catch((error) => {
+      set({ hydrationError: error instanceof Error ? error.message : 'Power dialer queue save failed' });
+    });
   },
 
   clearPowerDialer: () => {
-    commitSnapshot(set, (state) => ({ ...state, powerDialerLeadIds: [] }));
+    commitSnapshot(set, (state) => ({ ...state, powerDialerLeadIds: [] }), false);
+    void mutatePowerDialerQueue('clear', []).then((response) => {
+      set({ powerDialerLeadIds: response.powerDialerLeadIds ?? [], hydrationError: null });
+    }).catch((error) => {
+      set({ hydrationError: error instanceof Error ? error.message : 'Power dialer queue save failed' });
+    });
   },
 
   openLead: (leadId) => {

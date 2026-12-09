@@ -140,6 +140,13 @@ def _merge_crm_snapshots(current: Any, incoming: Any) -> Any:
     if current_favorites_updated > incoming_favorites_updated:
         merged["favoriteStages"] = current.get("favoriteStages", [])
         merged["favoriteStagesUpdatedAt"] = current_favorites_updated
+    current_dialer_updated = str(current.get("powerDialerUpdatedAt") or "")
+    incoming_dialer_updated = str(incoming.get("powerDialerUpdatedAt") or "")
+    if current_dialer_updated > incoming_dialer_updated:
+        # Queue mutations use their own atomic endpoint. A later unrelated CRM
+        # snapshot from an older browser may never roll that queue backward.
+        merged["powerDialerLeadIds"] = current.get("powerDialerLeadIds", [])
+        merged["powerDialerUpdatedAt"] = current_dialer_updated
     return merged
 
 
@@ -414,6 +421,73 @@ def save_feature(feature: str, data: Any) -> None:
         except OSError as exc:
             logger.warning("[pi_agent.state] failed to write %s: %s", path, exc)
             raise
+
+
+def mutate_crm_power_dialer(action: str, lead_ids: list[str]) -> dict[str, Any]:
+    """Atomically mutate the shared CRM dialer queue."""
+    if action not in {"add", "remove", "clear"}:
+        raise ValueError("Unsupported power dialer action")
+    requested = [str(item).strip() for item in lead_ids if str(item).strip()]
+    if database.is_postgres():
+        scope_id = _postgres_scope("crm")
+        with _LOCK, auth._connection() as con:  # noqa: SLF001
+            _ensure_postgres_schema(con)
+            row = con.execute(
+                "SELECT payload FROM feature_state WHERE scope_id = ? AND feature = 'crm' FOR UPDATE",
+                (scope_id,),
+            ).fetchone()
+            snapshot = json.loads(row["payload"]) if row and row["payload"] else {}
+            if not isinstance(snapshot, dict):
+                snapshot = {}
+            leads = snapshot.get("leads") if isinstance(snapshot.get("leads"), list) else []
+            callable_ids = {
+                str(lead.get("id")) for lead in leads
+                if isinstance(lead, dict) and lead.get("id") and str(lead.get("phone") or "").strip()
+            }
+            queue = [
+                str(item) for item in snapshot.get("powerDialerLeadIds", []) if str(item) in callable_ids
+            ] if isinstance(snapshot.get("powerDialerLeadIds"), list) else []
+            if action == "add":
+                queue.extend(item for item in requested if item in callable_ids and item not in queue)
+            elif action == "remove":
+                removing = set(requested)
+                queue = [item for item in queue if item not in removing]
+            else:
+                queue = []
+            snapshot["powerDialerLeadIds"] = queue
+            snapshot["powerDialerUpdatedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            snapshot["lastSavedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            payload = json.dumps(snapshot, ensure_ascii=False)
+            con.execute(
+                """INSERT INTO feature_state(scope_id, feature, payload, updated_at)
+                   VALUES (?, 'crm', ?, ?)
+                   ON CONFLICT(scope_id, feature) DO UPDATE SET
+                     payload = excluded.payload, updated_at = excluded.updated_at""",
+                (scope_id, payload, int(time.time())),
+            )
+            con.commit()
+            return {"powerDialerLeadIds": queue, "data": snapshot}
+
+    snapshot = load_feature("crm", default={})
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+    leads = snapshot.get("leads") if isinstance(snapshot.get("leads"), list) else []
+    callable_ids = {
+        str(lead.get("id")) for lead in leads
+        if isinstance(lead, dict) and lead.get("id") and str(lead.get("phone") or "").strip()
+    }
+    queue = [str(item) for item in snapshot.get("powerDialerLeadIds", []) if str(item) in callable_ids]
+    if action == "add":
+        queue.extend(item for item in requested if item in callable_ids and item not in queue)
+    elif action == "remove":
+        removing = set(requested)
+        queue = [item for item in queue if item not in removing]
+    else:
+        queue = []
+    snapshot["powerDialerLeadIds"] = queue
+    snapshot["powerDialerUpdatedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    save_feature("crm", snapshot)
+    return {"powerDialerLeadIds": queue, "data": snapshot}
 
 
 def list_features() -> list[str]:
