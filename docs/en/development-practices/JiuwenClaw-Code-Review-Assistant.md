@@ -1507,7 +1507,6 @@ You get streaming thought traces and intermediate steps — useful for debugging
 
 ### Security (72)
 
-- `app.py:130` [B105] Possible hardcoded password: 'EMAIL_TOKEN'
   > Hard-coded password string
 - `database.py:654` [B608] Possible SQL injection vector
   > SQL injection risk

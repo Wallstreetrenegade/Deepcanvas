@@ -17,32 +17,22 @@ def test_feature_tools_export_expected_main_agent_surface():
     assert "features_catalog" in names
     assert "features_overview" in names
     assert "features_state_get" in names
-    assert "features_app_builder_create_plan" in names
-    assert "features_app_builder_screenshot_qa" in names
     assert "features_kanban_create_card" in names
     assert "features_crm_create_lead" in names
     assert "features_storage_create_text_file" in names
     assert "features_project_flow_create_node" in names
-    assert "features_creative_studio_update_brief" in names
-    assert "features_creative_studio_set_template" in names
-    assert "features_creative_studio_update_export" in names
     assert "features_lead_gen_create_prospect" in names
     assert "features_lead_gen_update_campaign" in names
     assert "features_lead_gen_attach_prospect_to_campaign" in names
-    assert "features_social_create_post" in names
-    assert "features_social_larry_toggle_auto" in names
     assert "features_video_meeting_start_meeting" in names
 
 
 def test_pi_state_whitelist_covers_declared_ui_feature_mirrors():
-    assert "creative_studio" in pi_handlers._ALLOWED_FEATURES
     assert "lead_gen" in pi_handlers._ALLOWED_FEATURES
     assert "video_meeting" in pi_handlers._ALLOWED_FEATURES
 
 
 def test_feature_catalog_keeps_placeholder_features_visible():
-    assert features_tools.FEATURE_CATALOG["creative_studio"]["status"] == "live_state"
-    assert features_tools.FEATURE_CATALOG["creative_studio"]["agent_access"] == "read_write"
     assert features_tools.FEATURE_CATALOG["lead_gen"]["status"] == "live_state"
     assert features_tools.FEATURE_CATALOG["lead_gen"]["agent_access"] == "read_write"
     assert features_tools.FEATURE_CATALOG["video_meeting"]["status"] == "live_state"
@@ -50,19 +40,15 @@ def test_feature_catalog_keeps_placeholder_features_visible():
 
 
 def test_feature_catalog_marks_true_read_write_workspaces():
-    assert features_tools.FEATURE_CATALOG["app_builder"]["agent_access"] == "read_write"
     assert features_tools.FEATURE_CATALOG["kanban"]["agent_access"] == "read_write"
     assert features_tools.FEATURE_CATALOG["crm"]["agent_access"] == "read_write"
     assert features_tools.FEATURE_CATALOG["storage"]["agent_access"] == "read_write"
     assert features_tools.FEATURE_CATALOG["project_flow"]["agent_access"] == "read_write"
-    assert features_tools.FEATURE_CATALOG["social_station"]["agent_access"] == "read_write"
     assert features_tools.FEATURE_CATALOG["video_meeting"]["agent_access"] == "read_write"
-    assert features_tools.FEATURE_CATALOG["social_larry"]["agent_access"] == "read_write"
 
 
-def test_creative_studio_and_lead_gen_tool_mutations_round_trip(monkeypatch):
+def test_lead_gen_tool_mutations_round_trip(monkeypatch):
     state = {
-        "creative_studio": {"brief": {}, "assetRequests": [], "exports": [], "selectedTemplate": "starter"},
         "lead_gen": {"prospects": [{"id": "prospect_1", "name": "Taylor", "notes": [], "score": 80}], "campaigns": []},
     }
 
@@ -74,17 +60,6 @@ def test_creative_studio_and_lead_gen_tool_mutations_round_trip(monkeypatch):
 
     monkeypatch.setattr(features_tools.pi_state, "load_feature", fake_load)
     monkeypatch.setattr(features_tools.pi_state, "save_feature", fake_save)
-
-    creative_result = json.loads(asyncio.run(features_tools.features_creative_studio_set_template._func("launch")))
-    assert creative_result["ok"] is True
-    assert state["creative_studio"]["selectedTemplate"] == "launch"
-
-    export_result = json.loads(asyncio.run(features_tools.features_creative_studio_queue_export._func("Hero package", "zip", "download", "queued")))
-    assert export_result["ok"] is True
-    export_id = export_result["export"]["id"]
-    update_export_result = json.loads(asyncio.run(features_tools.features_creative_studio_update_export._func(export_id, status="delivered")))
-    assert update_export_result["ok"] is True
-    assert state["creative_studio"]["exports"][0]["status"] == "delivered"
 
     campaign_result = json.loads(asyncio.run(features_tools.features_lead_gen_create_campaign._func("Q3 outbound")))
     assert campaign_result["ok"] is True

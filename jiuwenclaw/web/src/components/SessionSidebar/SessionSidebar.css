@@ -2,11 +2,25 @@
   gap: 0.875rem;
 }
 
+.session-sidebar-footer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: auto;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.session-sidebar-footer .pill { min-width: 0; padding-inline: 0.65rem; }
+.session-sidebar-footer .theme-toggle { flex: 0 0 auto; }
+
 .session-sidebar-tabs {
   display: flex;
   align-items: stretch;
-  gap: 0.5rem;
-  padding: 0.5rem;
+  gap: 0.25rem;
+  padding: 0.4rem;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius-lg) + 2px);
   background: linear-gradient(180deg, color-mix(in oklab, var(--panel-strong) 84%, black), var(--panel));
@@ -21,14 +35,14 @@
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  font-size: 11px;
+  font-size: 0.6rem !important;
   font-weight: 700;
-  letter-spacing: 0.025em;
+  letter-spacing: 0;
   line-height: 1.1;
-  padding: 0.75rem 0.55rem;
+  padding: 0.72rem 0.2rem;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
   text-transform: uppercase;
   transition:
     background var(--duration-fast) ease,
@@ -47,6 +61,152 @@
   border-color: var(--border-accent);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(34, 211, 197, 0.08);
   color: var(--text-strong);
+}
+
+/* Reference-matched light navigation. The CRM reference uses a cool blue-gray
+ * rail with raised white navigation cards and a saturated blue selection.
+ * These overrides intentionally cover the complete left rail, including its
+ * tabs and footer controls, rather than leaving the generic gray app chrome. */
+:root[data-theme="light"] .session-sidebar {
+  gap: 0.9rem;
+  border-right: 1px solid #9fb8d5;
+  background:
+    linear-gradient(145deg, rgba(255,255,255,.26) 0 19%, transparent 19.2% 64%, rgba(255,255,255,.16) 64.2% 65%, transparent 65.2%),
+    linear-gradient(180deg, #dce8f5 0%, #b8c9dc 55%, #9eafc3 100%);
+  box-shadow: inset -1px 0 0 rgba(255,255,255,.58);
+  padding: 1rem 0.75rem 0.85rem;
+}
+
+:root[data-theme="light"] .session-sidebar-tabs {
+  min-height: 0;
+  align-items: stretch;
+  gap: 0.25rem;
+  padding: 0.4rem;
+  border: 1px solid rgba(255,255,255,.72);
+  border-radius: 1rem;
+  background: rgba(247, 250, 255, 0.62);
+  box-shadow: 0 4px 12px rgba(42, 69, 103, 0.12), inset 0 1px 0 #fff;
+}
+
+:root[data-theme="light"] .session-sidebar-tab {
+  min-height: 0;
+  border-radius: var(--radius-md);
+  color: #44546b;
+  font-size: 0.6rem !important;
+  font-weight: 800;
+  letter-spacing: 0;
+  padding: 0.72rem 0.2rem;
+}
+
+:root[data-theme="light"] .session-sidebar-tab:hover {
+  border-color: #9cbee8;
+  background: rgba(255,255,255,.65);
+  color: #11447f;
+}
+
+:root[data-theme="light"] .session-sidebar-tab.is-active {
+  border-color: #58a0fb;
+  background: linear-gradient(180deg, #1780ff 0%, #075ce1 100%);
+  box-shadow: 0 3px 8px rgba(4, 83, 201, 0.28), inset 0 1px 0 rgba(255,255,255,.32);
+  color: #fff;
+  text-shadow: 0 1px 1px rgba(0, 44, 111, .35);
+}
+
+:root[data-theme="light"] .session-sidebar-panel {
+  padding: 0.05rem 0;
+}
+
+:root[data-theme="light"] .session-sidebar-feature-grid {
+  gap: 0.375rem;
+}
+
+:root[data-theme="light"] .session-sidebar-feature-card {
+  min-height: 2.55rem;
+  gap: 0.5rem;
+  border: 1px solid rgba(255,255,255,.88);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, rgba(255,255,255,.98), rgba(244,248,253,.96));
+  box-shadow: 0 3px 8px rgba(42, 66, 96, 0.15), inset 0 1px 0 #fff;
+  color: #07182f;
+  padding: 0.42rem 0.55rem;
+}
+
+:root[data-theme="light"] .session-sidebar-feature-card:hover {
+  border-color: #70aaf0;
+  background: linear-gradient(180deg, #fff, #eaf3ff);
+  box-shadow: 0 5px 12px rgba(32, 77, 130, 0.2), inset 0 1px 0 #fff;
+  transform: translateY(-1px);
+}
+
+:root[data-theme="light"] .session-sidebar-feature-card.is-active {
+  border-color: #0871ee;
+  background: linear-gradient(180deg, #1682ff, #075ee8);
+  box-shadow: 0 5px 12px rgba(4, 82, 200, .3), inset 0 1px 0 rgba(255,255,255,.3);
+}
+
+:root[data-theme="light"] .session-sidebar-feature-card.is-active .session-sidebar-feature-card__icon {
+  border-color: rgba(255,255,255,.24);
+  background: rgba(255,255,255,.16);
+  color: #fff;
+}
+
+:root[data-theme="light"] .session-sidebar-feature-card.is-active .session-sidebar-feature-card__title {
+  color: #fff;
+  text-shadow: 0 1px 1px rgba(0,44,110,.34);
+}
+
+:root[data-theme="light"] .session-sidebar-feature-card__icon {
+  flex-basis: 1.8rem;
+  width: 1.8rem;
+  height: 1.65rem;
+  border: 1px solid rgba(78, 139, 230, 0.08);
+  border-radius: 0.48rem;
+  background: #e8f1ff;
+  color: #1266ec;
+}
+
+:root[data-theme="light"] .session-sidebar-feature-card__icon svg {
+  width: 1.05rem;
+  height: 1.05rem;
+  stroke-width: 1.65;
+}
+
+:root[data-theme="light"] .session-sidebar-feature-card__title,
+:root[data-theme="light"] .session-sidebar-setting-card__copy strong {
+  color: #06152a;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+:root[data-theme="light"] .session-sidebar-setting-card__copy small {
+  color: #52657d;
+}
+
+:root[data-theme="light"] .session-sidebar-setting-card.is-active {
+  border-color: #68a8f4;
+  background: linear-gradient(180deg, #ffffff, #e5f0ff);
+}
+
+:root[data-theme="light"] .session-sidebar-footer {
+  min-height: 3.5rem;
+  border-top: 1px solid rgba(255,255,255,.75);
+  padding-top: 0.85rem;
+  box-shadow: 0 -1px 0 rgba(74, 99, 130, .14);
+}
+
+:root[data-theme="light"] .session-sidebar-footer .pill {
+  min-height: 2.4rem;
+  border: 1px solid rgba(255,255,255,.88);
+  border-radius: 999px;
+  background: rgba(250,252,255,.92);
+  box-shadow: 0 3px 8px rgba(40, 63, 91, .15);
+  color: #10223a;
+}
+
+:root[data-theme="light"] .session-sidebar-footer .theme-toggle {
+  border-color: rgba(255,255,255,.88);
+  background: rgba(250,252,255,.92);
+  box-shadow: 0 3px 8px rgba(40, 63, 91, .15);
 }
 
 .session-sidebar-panel {
@@ -90,6 +250,15 @@
   box-shadow: 0 6px 12px rgba(15, 23, 42, 0.12), inset 0 1px 0 var(--card-highlight);
   transform: translateY(-1px);
 }
+
+.session-sidebar-setting-card.is-active {
+  border-color: var(--border-accent);
+  background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 14%, var(--card)), var(--card));
+}
+
+.session-sidebar-setting-card__copy { display: grid; min-width: 0; gap: 0.15rem; text-align: left; }
+.session-sidebar-setting-card__copy strong { color: var(--text-strong); font-size: 0.8rem; }
+.session-sidebar-setting-card__copy small { color: var(--muted); font-size: 0.66rem; }
 
 .session-sidebar-feature-card__icon {
   display: inline-flex;
@@ -243,6 +412,22 @@
   text-align: center;
 }
 
+.session-history { display:flex; flex-direction:column; gap:.55rem; min-height:100%; }
+.session-history__new { align-items:center; background:var(--accent); border:1px solid var(--accent); border-radius:var(--radius-md); color:#001011; cursor:pointer; display:flex; font-size:.76rem; font-weight:800; gap:.4rem; justify-content:center; padding:.68rem; width:100%; }
+.session-history__list { display:flex; flex-direction:column; gap:.42rem; min-height:0; overflow:auto; }
+.session-history__item { background:var(--card); border:1px solid var(--border); border-radius:var(--radius-md); padding:.48rem; }
+.session-history__item.is-current { border-color:var(--border-accent); background:color-mix(in oklab,var(--accent) 8%,var(--card)); }
+.session-history__open { background:transparent; border:0; color:var(--text); cursor:pointer; display:grid; gap:.2rem; padding:.12rem; text-align:left; width:100%; }
+.session-history__open strong { font-size:.72rem; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.session-history__open small { color:var(--muted); font-size:.55rem; }
+.session-history__actions { display:flex; gap:.2rem; justify-content:flex-end; margin-top:.35rem; }
+.session-history__actions button,.session-history__editor button { align-items:center; background:var(--panel); border:1px solid var(--border); border-radius:.35rem; color:var(--muted); cursor:pointer; display:flex; height:1.55rem; justify-content:center; width:1.55rem; }
+.session-history__actions button:hover,.session-history__actions button.is-favorite { border-color:var(--border-accent); color:var(--accent); }
+.session-history__editor { display:grid; gap:.25rem; grid-template-columns:1fr auto auto; }
+.session-history__editor input { background:var(--panel); border:1px solid var(--border-accent); border-radius:.35rem; color:var(--text); font:inherit; font-size:.68rem; min-width:0; outline:none; padding:.4rem; }
+.session-history__empty,.session-history__error { border:1px dashed var(--border); border-radius:var(--radius-md); color:var(--muted); font-size:.65rem; padding:.8rem; text-align:center; }
+.session-history__error { background:color-mix(in oklab,var(--danger) 10%,var(--panel)); border-style:solid; color:var(--danger); }
+
 .session-sidebar-placeholder__title {
   color: var(--text-strong);
   font-size: 0.9rem;
@@ -257,4 +442,35 @@
   line-height: 1.6;
   margin: 0.5rem 0 0;
   max-width: 14rem;
+}
+
+/* Electric cyan navigation used by the dark Chat reference. */
+:root:not([data-theme="light"]) .session-sidebar-feature-card {
+  border-color:rgba(28,112,145,.42);
+  background:linear-gradient(180deg,#0a1c29,#06131e);
+}
+:root:not([data-theme="light"]) .session-sidebar-feature-card:hover {
+  border-color:#15cce1;
+  background:linear-gradient(180deg,#0d2b3b,#081b27);
+}
+:root:not([data-theme="light"]) .session-sidebar-feature-card.is-active {
+  border-color:#19e3ee;
+  background:linear-gradient(180deg,#078e9e,#074c5d);
+  box-shadow:0 0 15px rgba(25,227,238,.28),inset 0 1px 0 rgba(255,255,255,.16);
+}
+:root:not([data-theme="light"]) .session-sidebar-feature-card.is-active .session-sidebar-feature-card__icon {
+  border-color:rgba(126,247,255,.42);
+  background:rgba(0,30,39,.36);
+  color:#eaffff;
+}
+:root:not([data-theme="light"]) .session-sidebar-feature-card.is-active .session-sidebar-feature-card__title { color:#fff; }
+:root:not([data-theme="light"]) .session-sidebar-tabs {
+  border-color:rgba(32,125,158,.42);
+  background:linear-gradient(180deg,#081b28,#04111b);
+}
+:root:not([data-theme="light"]) .session-sidebar-tab.is-active {
+  border-color:#17dce9;
+  background:linear-gradient(180deg,#0a8999,#075466);
+  color:#fff;
+  box-shadow:0 0 12px rgba(23,220,233,.26);
 }

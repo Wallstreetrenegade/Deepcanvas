@@ -10,6 +10,8 @@ venv/
 env/
 ENV/
 .pytest_cache/
+.firebase/
+.playwright-mcp/
 .mypy_cache/
 .ruff_cache/
 *.egg-info/
@@ -22,10 +24,12 @@ htmlcov/
 dist/
 build/
 coverage/
+coverage.xml
 jiuwenclaw/web/logs/
 jiuwenclaw/web/cd
 jiuwenclaw/web/tsc
 jiuwenclaw/web/openjiuwen-web@0.1.0
+jiuwenclaw/web/*.tgz
 jiuwenclaw/cli/bun.lock
 *.tsbuildinfo
 npm-debug.log*
@@ -37,6 +41,8 @@ pnpm-debug.log*
 .env
 .env_personal
 !.env.example
+deploy/.env.production
+deploy/backups/
 
 # IDE / Editor
 .vscode/
@@ -72,3 +78,7 @@ jiuwenclaw/resources/tui/bin/
 packages/jiuwenclaw-tui/jiuwenclaw_tui/resources/tui/bin/
 packages/jiuwenclaw-tui/jiuwenclaw_tui/resources/tui-bin/
 .vercel
+
+# One-off local production audits
+tmp_*.sql
+tmp_*.py

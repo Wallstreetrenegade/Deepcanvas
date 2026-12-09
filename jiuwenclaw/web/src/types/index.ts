@@ -27,6 +27,7 @@ export interface Session {
 }
 
 export type AgentMode = 'agent.fast' | 'agent.plan' | 'team';
+export type ModelLane = 'free' | 'main';
 export type SessionStatus = 'active' | 'paused' | 'completed' | 'interrupted';
 
 export interface OffloadFileListResponse {

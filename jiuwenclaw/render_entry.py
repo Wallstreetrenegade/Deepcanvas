@@ -25,13 +25,6 @@ def _start_process(name: str, cmd: list[str], cwd: Path) -> subprocess.Popen[byt
     return subprocess.Popen(cmd, cwd=str(cwd))
 
 
-def _is_env_truthy(name: str, default: bool = False) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    return str(raw).strip().lower() in {"1", "true", "yes", "on"}
-
-
 def _terminate_processes(processes: dict[str, subprocess.Popen[bytes]]) -> None:
     for name, proc in processes.items():
         if proc.poll() is None:
@@ -96,26 +89,11 @@ def main() -> None:
     signal.signal(signal.SIGINT, _shutdown)
 
     try:
-        plunk_dir = repo_root / "packages" / "plunk"
-        open_design_dir = repo_root / "packages" / "open-design"
-
         processes["app"] = _start_process(
             "app",
             [python, "-m", "jiuwenclaw.app"],
             repo_root,
         )
-        if _is_env_truthy("PLUNK_AUTOSTART", default=True) and plunk_dir.exists():
-            processes["plunk"] = _start_process(
-                "plunk",
-                ["npm", "run", "mail:dev"],
-                repo_root,
-            )
-        if _is_env_truthy("OPEN_DESIGN_DAEMON_AUTOSTART", default=True) and open_design_dir.exists():
-            processes["open-design-daemon"] = _start_process(
-                "open-design-daemon",
-                ["pnpm", "exec", "od", "daemon"],
-                open_design_dir,
-            )
         time.sleep(1.0)
         processes["web"] = _start_process(
             "web",

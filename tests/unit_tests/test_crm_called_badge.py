@@ -1,0 +1,30 @@
+from jiuwenclaw import communications
+from jiuwenclaw.pi_agent import state
+
+
+def test_called_lead_new_badge_cannot_be_resurrected():
+    current = {
+        "leads": [{"id": "lead-1", "isNew": False, "lastContactAt": "2026-12-03", "updatedAt": "2026-12-03T12:00:00Z"}]
+    }
+    stale = {
+        "leads": [{"id": "lead-1", "isNew": True, "lastContactAt": "", "updatedAt": "2026-12-03T11:00:00Z"}]
+    }
+
+    merged = state._merge_crm_snapshots(current, stale)  # noqa: SLF001
+
+    assert merged["leads"][0]["isNew"] is False
+    assert merged["leads"][0]["lastContactAt"] == "2026-12-03"
+
+
+def test_call_boundary_clears_new_badge_and_sets_contact_date(monkeypatch):
+    payload = {"leads": [{"id": "lead-1", "isNew": True, "lastContactAt": "", "updatedAt": "old"}]}
+    saved = []
+    monkeypatch.setattr(state, "load_feature", lambda feature, default: payload)
+    monkeypatch.setattr(state, "save_feature", lambda feature, value: saved.append((feature, value)))
+
+    communications._mark_crm_lead_called("lead-1")  # noqa: SLF001
+
+    lead = payload["leads"][0]
+    assert lead["isNew"] is False
+    assert len(lead["lastContactAt"]) == 10
+    assert saved and saved[0][0] == "crm"

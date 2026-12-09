@@ -12,22 +12,23 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@cesdk/cesdk-js": "^1.73.1",
-    "@imgly/background-removal": "^1.7.0",
+    "@signalwire/js": "^4.0.0-rc.2",
     "@jitsi/react-sdk": "^1.4.4",
     "@tailwindcss/typography": "^0.5.19",
     "@xyflow/react": "^12.10.2",
+    "aircall-everywhere": "^2.0.6",
     "clsx": "^2.1.0",
     "i18next": "^25.8.18",
     "i18next-browser-languagedetector": "^8.2.1",
     "lucide-react": "^1.16.0",
-    "onnxruntime-web": "^1.21.0",
     "qrcode.react": "^4.2.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-i18next": "^16.5.8",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
+    "ringcentral-web-phone": "^2.5.2",
+    "rxjs": "^7.8.2",
     "zustand": "^4.5.0"
   },
   "devDependencies": {

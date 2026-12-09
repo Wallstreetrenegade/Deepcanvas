@@ -11,8 +11,6 @@ WORKDIR /app/jiuwenclaw
 RUN npm ci
 
 WORKDIR /app/jiuwenclaw/web
-ARG VITE_CESDK_LICENSE=""
-ENV VITE_CESDK_LICENSE=${VITE_CESDK_LICENSE}
 RUN npm ci && npm run build
 
 
@@ -36,6 +34,7 @@ COPY . /app
 COPY --from=web-build /app/jiuwenclaw/web/dist /app/jiuwenclaw/web/dist
 
 RUN pip install --upgrade pip && pip install .
+RUN python -m playwright install --with-deps chromium
 
 EXPOSE 10000
 

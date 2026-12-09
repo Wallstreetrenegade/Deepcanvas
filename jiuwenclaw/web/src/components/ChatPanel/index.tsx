@@ -13,7 +13,6 @@ import { InputArea } from './InputArea';
 import { SubtaskProgress } from './SubtaskProgress';
 import { InlineQuestionCard } from './InlineQuestionCard';
 import { HistoryPagerBar } from './HistoryPagerBar';
-import { useAssistantName } from '../../hooks/useAssistantName';
 import './ChatPanel.css';
 
 export interface ChatHistoryPagerProps {
@@ -24,6 +23,7 @@ export interface ChatHistoryPagerProps {
 }
 
 interface ChatPanelProps {
+  sessionKey: string;
   onSendMessage: (content: string) => void;
   onInterrupt: (newInput?: string) => void;
   onSwitchMode: (mode: AgentMode) => void;
@@ -32,6 +32,9 @@ interface ChatPanelProps {
   onUserAnswer: (requestId: string, answers: UserAnswer[]) => void;
   /** 自会话管理恢复历史后出现；支持分页加载更早消息 */
   historyPager?: ChatHistoryPagerProps | null;
+  onEditMessage: (message: import('../../types').Message, content: string) => Promise<void>;
+  onDeleteMessage: (message: import('../../types').Message) => Promise<void>;
+  onClearChat: () => Promise<void>;
 }
 
 function ThinkingIndicator() {
@@ -65,6 +68,7 @@ function SuggestionCard({ text, onClick }: { text: string; onClick: () => void }
 
 
 export function ChatPanel({
+  sessionKey,
   onSendMessage,
   onInterrupt,
   onSwitchMode,
@@ -72,15 +76,19 @@ export function ChatPanel({
   onNewSession,
   onUserAnswer,
   historyPager = null,
+  onEditMessage,
+  onDeleteMessage,
+  onClearChat,
 }: ChatPanelProps) {
   const { t } = useTranslation();
   const { messages, isThinking } = useChatStore();
-  const assistantName = useAssistantName('Chappie');
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const prependScrollSnapRef = useRef<{ sh: number; st: number } | null>(null);
   const wasHistoryLoadingRef = useRef(false);
   const suppressNextScrollToEndRef = useRef(false);
+  const initialBottomPositionedRef = useRef(false);
+  const completedHistoryPositionRef = useRef('');
   const [isSending, setIsSending] = React.useState(false);
   const suggestions = [
     t('chat.welcomeSuggestions.journey'),
@@ -89,6 +97,48 @@ export function ChatPanel({
 
   // 跟踪用户是否正在查看历史消息（不在底部）
   const userScrolledUpRef = useRef(false);
+
+  useLayoutEffect(() => {
+    initialBottomPositionedRef.current = false;
+    userScrolledUpRef.current = false;
+    suppressNextScrollToEndRef.current = false;
+    completedHistoryPositionRef.current = '';
+  }, [sessionKey]);
+
+  useLayoutEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || messages.length === 0 || initialBottomPositionedRef.current) return;
+    initialBottomPositionedRef.current = true;
+    userScrolledUpRef.current = false;
+    el.scrollTop = el.scrollHeight;
+    const frame = window.requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+      userScrolledUpRef.current = false;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [messages.length, sessionKey]);
+
+  useLayoutEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || !historyPager || historyPager.loadingMore || historyPager.loadedPages !== 1 || messages.length === 0) return;
+    const completedKey = `${sessionKey}:${historyPager.loadedPages}:${historyPager.totalPages}`;
+    if (completedHistoryPositionRef.current === completedKey) return;
+    completedHistoryPositionRef.current = completedKey;
+    userScrolledUpRef.current = false;
+    el.scrollTop = el.scrollHeight;
+    let secondFrame = 0;
+    const firstFrame = window.requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+      secondFrame = window.requestAnimationFrame(() => {
+        el.scrollTop = el.scrollHeight;
+        userScrolledUpRef.current = false;
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(firstFrame);
+      if (secondFrame) window.cancelAnimationFrame(secondFrame);
+    };
+  }, [historyPager, messages.length, sessionKey]);
 
   // 检测用户滚动位置
   const handleScroll = useCallback(() => {
@@ -180,6 +230,17 @@ export function ChatPanel({
 
   return (
     <div className="flex flex-col h-full" data-testid="chat-panel">
+      <div className="chat-history-actions px-3 pt-2 flex justify-end">
+        {messages.length > 0 && !isProcessing && (
+          <button
+            type="button"
+            className="text-xs text-text-muted hover:text-red-400 rounded-md border border-white/10 px-2.5 py-1.5"
+            onClick={() => void onClearChat()}
+          >
+            Clear chat
+          </button>
+        )}
+      </div>
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-3 py-4" onScroll={handleScroll} onWheel={handleWheel}>
         {historyPager || messages.length > 0 ? (
           <>
@@ -193,7 +254,11 @@ export function ChatPanel({
             )}
             {messages.length > 0 ? (
               <>
-                <MessageList messages={messages} />
+                <MessageList
+                  messages={messages}
+                  onEditMessage={onEditMessage}
+                  onDeleteMessage={onDeleteMessage}
+                />
                 <SubtaskProgress />
                 {/* 内联审批卡片（演进审批 & 权限审批共用） */}
                 <InlineQuestionCard onSubmit={onUserAnswer} />
@@ -210,9 +275,6 @@ export function ChatPanel({
           </>
         ) : (
           <div className="chat-welcome">
-            <div className="chat-welcome__mark" aria-label={t('chat.welcomeLogoAlt')}>
-              {assistantName}
-            </div>
             <h2 className="chat-welcome__heading">{t('chat.welcomeHeading')}</h2>
             <p className="chat-welcome__subtext">
               {t('chat.welcomeSubtext')}
@@ -239,3 +301,4 @@ export function ChatPanel({
     </div>
   );
 }
+

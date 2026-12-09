@@ -673,6 +673,7 @@ function createStroke(color: string, width: number, point: { x: number; y: numbe
 }
 
 function ProjectFlowWorkspaceInner() {
+  const hydrate = useProjectFlowStore((state) => state.hydrate);
   const boardTitle = useProjectFlowStore((state) => state.boardTitle);
   const nodes = useProjectFlowStore((state) => state.nodes);
   const edges = useProjectFlowStore((state) => state.edges);
@@ -693,6 +694,10 @@ function ProjectFlowWorkspaceInner() {
   const deleteEdges = useProjectFlowStore((state) => state.deleteEdges);
   const setSnapToGrid = useProjectFlowStore((state) => state.setSnapToGrid);
   const setShowGrid = useProjectFlowStore((state) => state.setShowGrid);
+
+  useEffect(() => {
+    void hydrate();
+  }, [hydrate]);
   const loadTemplate = useProjectFlowStore((state) => state.loadTemplate);
   const clearBoard = useProjectFlowStore((state) => state.clearBoard);
   const importBoard = useProjectFlowStore((state) => state.importBoard);

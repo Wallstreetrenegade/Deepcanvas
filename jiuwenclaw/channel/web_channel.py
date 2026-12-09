@@ -33,6 +33,20 @@ from jiuwenclaw.security.ws_origin import (
 from jiuwenclaw.schema.message import Message, Mode, ReqMethod
 
 logger = logging.getLogger(__name__)
+
+_ADMIN_ONLY_METHOD_PREFIXES = (
+    "agent.", "browser.", "channel.", "command.", "config.", "cron.",
+    "extensions.", "files.", "heartbeat.", "memory.", "path.",
+    "permissions.", "skills.", "updater.",
+)
+_ADMIN_ONLY_METHODS = frozenset({"locale.set_conf", "docuseal.save_config"})
+_ADMIN_METHOD_EXEMPTIONS = frozenset({"config.get", "updater.check"})
+
+
+def _method_requires_admin(method: str) -> bool:
+    if method in _ADMIN_METHOD_EXEMPTIONS:
+        return False
+    return method in _ADMIN_ONLY_METHODS or method.startswith(_ADMIN_ONLY_METHOD_PREFIXES)
 _PUBLIC_WEB_METHODS = frozenset({"auth.signup", "auth.signin", "auth.me", "auth.signout"})
 
 # ── 类型别名 ──────────────────────────────────────────────
@@ -414,7 +428,9 @@ class WebChannel(BaseChannel):
         setattr(ws, "_exclaw_auth_user", query_user)
         remote = getattr(ws, "remote_address", None)
         self._clients.add(ws)
-        logger.info(f"WebChannel 新连接: remote={remote} query={query}")
+        # Legacy clients may still put credentials in the query string. Never
+        # record query values in production logs.
+        logger.info("WebChannel connection: remote=%s path=%s", remote, request_path)
 
         # 触发连接钩子（如发送 connection.ack）
         for hook in self._connect_hooks:
@@ -483,6 +499,13 @@ class WebChannel(BaseChannel):
                 ok=False,
                 error="Authentication required.",
                 code="UNAUTHENTICATED",
+            )
+            return
+
+        if user and _method_requires_admin(method) and not auth.is_admin(user):
+            await self.send_response(
+                ws, req_id, ok=False,
+                error="Application administrator access is required.", code="ADMIN_REQUIRED",
             )
             return
 

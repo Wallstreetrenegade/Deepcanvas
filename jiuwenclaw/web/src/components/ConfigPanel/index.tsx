@@ -32,23 +32,6 @@ const MODEL_AUDIO_KEYS = new Set(["audio_api_base", "audio_api_key", "audio_mode
 const MODEL_VISION_KEYS = new Set(["vision_api_base", "vision_api_key", "vision_model", "vision_provider"]);
 const EMBED_KEYS = new Set(["embed_api_base", "embed_api_key", "embed_model"]);
 const FEATURES_API_KEYS = new Set(["features_provider", "features_model", "features_api_base", "features_api_key"]);
-const EMAIL_KEYS = new Set([
-  "email_engine",
-  "email_from_address",
-  "email_reply_to",
-  "email_api_base",
-  "email_api_key",
-  "email_domain",
-  "plunk_project_id",
-  "plunk_secret_key",
-  "smtp_host",
-  "smtp_port",
-  "smtp_username",
-  "smtp_password",
-  "smtp_use_tls",
-  "email_address",
-  "email_token",
-]);
 const THIRD_PARTY_API_KEYS = new Set([
   "jina_api_key",
   "bocha_api_key",
@@ -72,7 +55,6 @@ function classifyKey(key: string): string {
   if (EMBED_KEYS.has(key)) return "embed";
   if (FEATURES_API_KEYS.has(key)) return "features_api";
   if (THIRD_PARTY_API_KEYS.has(key)) return "third_party_api";
-  if (EMAIL_KEYS.has(key)) return "email";
   if (EVOLUTION_KEYS.has(key)) return "evolution";
   if (FREE_SEARCH_KEYS.has(key)) return "free_search";
   if (MEMORY_KEYS.has(key)) return "memory";
@@ -89,14 +71,6 @@ function getGroupIcon(tag: string) {
     return (
       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8}>
         <path strokeLinecap="round" strokeLinejoin="round" d="M9.75 3v4.5m4.5-4.5V6M3 10.5h18M4.5 6.75h15A1.5 1.5 0 0121 8.25v9A3.75 3.75 0 0117.25 21h-10.5A3.75 3.75 0 013 17.25v-9a1.5 1.5 0 011.5-1.5z" />
-      </svg>
-    );
-  }
-  if (tag === "email") {
-    return (
-      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M21.75 7.5v9a2.25 2.25 0 01-2.25 2.25h-15A2.25 2.25 0 012.25 16.5v-9A2.25 2.25 0 014.5 5.25h15a2.25 2.25 0 012.25 2.25z" />
-        <path strokeLinecap="round" strokeLinejoin="round" d="M3 7.5l8.1 6.075a1.5 1.5 0 001.8 0L21 7.5" />
       </svg>
     );
   }
@@ -255,8 +229,7 @@ function getGroupMeta(t: (key: string) => string): Record<string, { label: strin
     context_engine: { label: t('config.groups.contextEngine.label'), order: 9, hint: t('config.groups.contextEngine.hint') },
     permissions: { label: t('config.groups.permissions.label'), order: 10, hint: t('config.groups.permissions.hint') },
     memory: { label: t('config.groups.memory.label'), order: 11, hint: t('config.groups.memory.hint') },
-    email: { label: t('config.groups.email.label'), order: 12, hint: t('config.groups.email.hint') },
-    other: { label: t('config.groups.other.label'), order: 13, hint: t('config.groups.other.hint') },
+    other: { label: t('config.groups.other.label'), order: 12, hint: t('config.groups.other.hint') },
   };
 }
 
@@ -275,19 +248,6 @@ const KEY_DISPLAY_I18N: Record<string, string> = {
   features_model: "config.keys.featuresModel",
   features_api_base: "config.keys.featuresApiBase",
   features_api_key: "config.keys.featuresApiKey",
-  email_engine: "config.keys.emailEngine",
-  email_from_address: "config.keys.emailFromAddress",
-  email_reply_to: "config.keys.emailReplyTo",
-  email_api_base: "config.keys.emailApiBase",
-  email_api_key: "config.keys.emailApiKey",
-  email_domain: "config.keys.emailDomain",
-  plunk_project_id: "config.keys.plunkProjectId",
-  plunk_secret_key: "config.keys.plunkSecretKey",
-  smtp_host: "config.keys.smtpHost",
-  smtp_port: "config.keys.smtpPort",
-  smtp_username: "config.keys.smtpUsername",
-  smtp_password: "config.keys.smtpPassword",
-  smtp_use_tls: "config.keys.smtpUseTls",
   free_search_proxy_url: "config.keys.freeSearchProxyUrl",
   memory_forbidden_enabled: "config.keys.memoryForbiddenEnabled",
   memory_forbidden_description: "config.keys.memoryForbiddenDescription",
@@ -297,37 +257,12 @@ const KEY_PLACEHOLDER_I18N: Record<string, string> = {
   features_model: "config.keys.featuresModelPlaceholder",
   features_api_base: "config.keys.featuresApiBasePlaceholder",
   features_api_key: "config.keys.featuresApiKeyPlaceholder",
-  email_engine: "config.keys.emailEnginePlaceholder",
-  email_from_address: "config.keys.emailFromAddressPlaceholder",
-  email_reply_to: "config.keys.emailReplyToPlaceholder",
-  email_api_base: "config.keys.emailApiBasePlaceholder",
-  email_api_key: "config.keys.emailApiKeyPlaceholder",
-  email_domain: "config.keys.emailDomainPlaceholder",
-  plunk_project_id: "config.keys.plunkProjectIdPlaceholder",
-  plunk_secret_key: "config.keys.plunkSecretKeyPlaceholder",
-  smtp_host: "config.keys.smtpHostPlaceholder",
-  smtp_port: "config.keys.smtpPortPlaceholder",
-  smtp_username: "config.keys.smtpUsernamePlaceholder",
-  smtp_password: "config.keys.smtpPasswordPlaceholder",
   free_search_proxy_url: "config.keys.freeSearchProxyUrlPlaceholder",
   memory_forbidden_description: "config.keys.memoryForbiddenDescriptionPlaceholder",
 };
 
 /** 组内字段排序优先级，数字越小越靠前 */
 const KEY_SORT_PRIORITY: Record<string, number> = {
-  email_engine: 0,
-  email_from_address: 1,
-  email_reply_to: 2,
-  email_api_base: 3,
-  email_api_key: 4,
-  email_domain: 5,
-  plunk_project_id: 6,
-  plunk_secret_key: 7,
-  smtp_host: 8,
-  smtp_port: 9,
-  smtp_username: 10,
-  smtp_password: 11,
-  smtp_use_tls: 12,
   free_search_ddg_enabled: 0,
   free_search_bing_enabled: 1,
   free_search_proxy_url: 2,
@@ -469,25 +404,6 @@ function GroupSection({
                             }`}
                           />
                         </label>
-                      </div>
-                    </div>
-                  ) : key === "email_engine" ? (
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex w-3 justify-center shrink-0 font-semibold leading-none select-none text-transparent" aria-hidden="true">
-                        *
-                      </span>
-                      <div className="relative flex-1">
-                        <select
-                          value={draftValues[key] ?? value}
-                          onChange={(e) => onChange(key, e.target.value)}
-                          className="w-full rounded-md border border-border bg-bg px-3 py-2 text-[13px] outline-none focus:border-accent"
-                        >
-                          <option value="plunk">Deep Canvas Mail</option>
-                          <option value="resend">Resend</option>
-                          <option value="postmark">Postmark</option>
-                          <option value="ses">SES</option>
-                          <option value="smtp">SMTP</option>
-                        </select>
                       </div>
                     </div>
                   ) : isProviderKey(key) ? (

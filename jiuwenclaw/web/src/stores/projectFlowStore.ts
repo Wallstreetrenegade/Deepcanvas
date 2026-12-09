@@ -3,6 +3,8 @@ import type { Edge, Node } from '@xyflow/react';
 import { MarkerType } from '@xyflow/react';
 import { getProviderDefault } from '../config/modelProviders';
 import { mirrorFeatureState } from '../services/piMirror';
+import { webRequest } from '../services/webClient';
+import { authenticatedStorageKey } from '../utils/authStorage';
 
 const STORAGE_KEY = 'deep_canvas_project_flow_v3';
 const PERSIST_DEBOUNCE_MS = 700;
@@ -105,6 +107,7 @@ interface AddNodeInput {
 }
 
 interface ProjectFlowState extends ProjectFlowSnapshot {
+  hydrate: () => Promise<void>;
   setBoardTitle: (title: string) => void;
   setBoardMode: (mode: ProjectFlowBoardMode) => void;
   setNodes: (nodes: ProjectFlowNode[]) => void;
@@ -835,7 +838,7 @@ function normalizeSnapshot(snapshot: Partial<ProjectFlowSnapshot>): ProjectFlowS
 
 function loadSnapshot(): ProjectFlowSnapshot {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(authenticatedStorageKey(STORAGE_KEY));
     if (!raw) return createBlankSnapshot();
     return normalizeSnapshot(JSON.parse(raw) as Partial<ProjectFlowSnapshot>);
   } catch {
@@ -849,7 +852,7 @@ let pendingPersistSnapshot: ProjectFlowSnapshot | null = null;
 function flushPersistSnapshot(): void {
   if (!pendingPersistSnapshot) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(pendingPersistSnapshot));
+    localStorage.setItem(authenticatedStorageKey(STORAGE_KEY), JSON.stringify(pendingPersistSnapshot));
   } catch {
     // ignore storage failures
   } finally {
@@ -893,6 +896,20 @@ const initialSnapshot = loadSnapshot();
 
 export const useProjectFlowStore = create<ProjectFlowState>((set) => ({
   ...initialSnapshot,
+
+  hydrate: async () => {
+    try {
+      const response = await webRequest<{ data?: unknown }>('pi.state.get', { feature: 'project_flow' });
+      if (!response?.data || typeof response.data !== 'object' || Array.isArray(response.data)) return;
+      const snapshot = normalizeSnapshot(response.data as Partial<ProjectFlowSnapshot>);
+      persistSnapshot(snapshot);
+      projectFlowHydrated = true;
+      set(snapshot);
+    } catch {
+      // Keep the account-scoped cache available during a temporary outage.
+      projectFlowHydrated = true;
+    }
+  },
 
   setBoardTitle: (boardTitle) => {
     commitSnapshot(set, (state) => ({
@@ -1088,18 +1105,14 @@ export const useProjectFlowStore = create<ProjectFlowState>((set) => ({
   },
 }));
 
-// Silent PI-agent mirror: pushes Project Flow nodes/edges to the backend.
+// Silent PI-agent mirror: pushes Project Flow nodes/edges after server hydration.
+let projectFlowHydrated = false;
 useProjectFlowStore.subscribe((state) => {
+  if (!projectFlowHydrated) return;
   mirrorFeatureState('project_flow', {
     boardTitle: state.boardTitle,
     boardMode: state.boardMode,
     nodes: state.nodes,
     edges: state.edges,
   });
-});
-mirrorFeatureState('project_flow', {
-  boardTitle: useProjectFlowStore.getState().boardTitle,
-  boardMode: useProjectFlowStore.getState().boardMode,
-  nodes: useProjectFlowStore.getState().nodes,
-  edges: useProjectFlowStore.getState().edges,
 });

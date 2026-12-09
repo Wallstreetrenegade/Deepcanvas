@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import { mirrorFeatureState } from '../services/piMirror';
+import { webRequest } from '../services/webClient';
+import { authenticatedStorageKey } from '../utils/authStorage';
 
 const STORAGE_KEY = 'deep_canvas_lead_gen_v1';
 
@@ -50,6 +52,7 @@ interface LeadGenSnapshot {
 }
 
 interface LeadGenState extends LeadGenSnapshot {
+  hydrate: () => Promise<void>;
   setSearchQuery: (value: string) => void;
   selectProspect: (prospectId: string | null) => void;
   addProspect: (input: Partial<Omit<LeadGenProspect, 'id' | 'notes' | 'createdAt' | 'updatedAt'>>) => LeadGenProspect | null;
@@ -98,7 +101,7 @@ function normalizeSnapshot(raw: unknown): LeadGenSnapshot {
 
 function loadSnapshot(): LeadGenSnapshot {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(authenticatedStorageKey(STORAGE_KEY));
     if (!raw) return createDefaultSnapshot();
     return normalizeSnapshot(JSON.parse(raw));
   } catch {
@@ -109,7 +112,7 @@ function loadSnapshot(): LeadGenSnapshot {
 function persistSnapshot(snapshot: LeadGenSnapshot) {
   const next = { ...snapshot, updatedAt: nowIso() };
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    window.localStorage.setItem(authenticatedStorageKey(STORAGE_KEY), JSON.stringify(next));
   } catch {
     // ignore browser storage failures
   }
@@ -117,10 +120,26 @@ function persistSnapshot(snapshot: LeadGenSnapshot) {
   return next;
 }
 
-const initialSnapshot = persistSnapshot(loadSnapshot());
+const initialSnapshot = loadSnapshot();
 
 export const useLeadGenStore = create<LeadGenState>((set) => ({
   ...initialSnapshot,
+
+  hydrate: async () => {
+    try {
+      const response = await webRequest<{ data?: unknown }>('pi.state.get', { feature: 'lead_gen' });
+      if (!response?.data || typeof response.data !== 'object' || Array.isArray(response.data)) return;
+      const snapshot = normalizeSnapshot(response.data);
+      try {
+        window.localStorage.setItem(authenticatedStorageKey(STORAGE_KEY), JSON.stringify(snapshot));
+      } catch {
+        // Browser cache is optional; the server remains authoritative.
+      }
+      set(snapshot);
+    } catch {
+      // Keep the account-scoped cache available during a temporary outage.
+    }
+  },
 
   setSearchQuery: (searchQuery) => {
     set((state) => persistSnapshot({ ...state, searchQuery }));

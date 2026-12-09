@@ -120,21 +120,9 @@
           "badge": "KB",
           "title": "Kanban"
         },
-        "creativeStudio": {
-          "badge": "CS",
-          "title": "Creative Studio"
-        },
-        "socialStation": {
-          "badge": "SS",
-          "title": "Social Station"
-        },
         "crm": {
           "badge": "CRM",
           "title": "CRM"
-        },
-        "email": {
-          "badge": "EM",
-          "title": "Email"
         },
         "leadGen": {
           "badge": "LG",
@@ -147,10 +135,6 @@
         "projectFlow": {
           "badge": "PF",
           "title": "Project Flow"
-        },
-        "appBuilder": {
-          "badge": "AB",
-          "title": "App Builder"
         }
       }
     }
@@ -461,37 +445,13 @@
     "enterValue": "Enter a configuration value",
     "keys": {
       "featuresProvider": "Features Model Provider",
-      "featuresProviderPlaceholder": "Select the provider for feature agents and App Builder",
+      "featuresProviderPlaceholder": "Select the provider for feature agents",
       "featuresModel": "Features Model",
-      "featuresModelPlaceholder": "Enter the model name for feature agents and App Builder",
+      "featuresModelPlaceholder": "Enter the model name for feature agents",
       "featuresApiBase": "Features API Base",
       "featuresApiBasePlaceholder": "https://api.openai.com/v1",
       "featuresApiKey": "Features API Key",
-      "featuresApiKeyPlaceholder": "Paste the shared API key for PI feature agents and App Builder",
-      "emailEngine": "Mail Engine",
-      "emailEnginePlaceholder": "Select the provider that sends email",
-      "emailFromAddress": "From Address",
-      "emailFromAddressPlaceholder": "hello@deepcanvas.ai",
-      "emailReplyTo": "Reply-To",
-      "emailReplyToPlaceholder": "reply@deepcanvas.ai",
-      "emailApiBase": "Mail API Base",
-      "emailApiBasePlaceholder": "https://mail-api.deepcanvas.ai",
-      "emailApiKey": "Mail API Key",
-      "emailApiKeyPlaceholder": "Paste the Plunk secret key",
-      "emailDomain": "Sending Domain",
-      "emailDomainPlaceholder": "deepcanvas.ai",
-      "plunkProjectId": "Plunk Project ID",
-      "plunkProjectIdPlaceholder": "Project id for domain sync",
-      "plunkSecretKey": "Plunk Secret Key",
-      "plunkSecretKeyPlaceholder": "sk_...",
-      "smtpHost": "SMTP Host",
-      "smtpHostPlaceholder": "smtp.gmail.com",
-      "smtpPort": "SMTP Port",
-      "smtpPortPlaceholder": "587",
-      "smtpUsername": "SMTP Username",
-      "smtpUsernamePlaceholder": "SMTP login username",
-      "smtpPassword": "SMTP Password",
-      "smtpPasswordPlaceholder": "SMTP password or app password",
+      "featuresApiKeyPlaceholder": "Paste the shared API key for PI feature agents",
       "freeSearchProxyUrl": "Huawei proxy URL",
       "freeSearchProxyUrlPlaceholder": "http://username:password@proxyhk.huawei.com:8080",
       "memoryForbiddenEnabled": "Enable",
@@ -516,19 +476,17 @@
       "modelVision": { "label": "Vision Model", "hint": "Image understanding model (optional)" },
       "model": { "label": "Model Configuration", "hint": "Model service and authentication settings" },
       "embed": { "label": "Embed Configuration", "hint": "Embed service and authentication settings" },
-      "featuresApi": { "label": "Features Settings", "hint": "Provider, model, base URL, and API key for PI feature agents and App Builder" },
+      "featuresApi": { "label": "Features Settings", "hint": "Provider, model, base URL, and API key for PI feature agents" },
       "thirdParty": { "label": "Third-Party Services", "hint": "API key settings" },
       "freeSearch": { "label": "Free Search Engines", "hint": "Enable engines and optional Huawei proxy for enterprise intranet" },
       "evolution": { "label": "Evolution Settings", "hint": "Online skill evolution settings" },
       "contextEngine": { "label": "Context Compression", "hint": "Enable or disable dialogue context compression" },
       "permissions": { "label": "Tool Safety Guardrail", "hint": "Enable or disable permission checks for tool calls" },
       "memory": { "label": "Memory Sensitive Info Filter", "hint": "Configure sensitive content types forbidden from memory" },
-      "email": { "label": "Email Settings", "hint": "Email account and token settings" },
       "other": { "label": "Other Settings", "hint": "Unclassified extended parameters" }
     },
     "booleanLabels": {
       "evolutionAutoScan": "Auto-detect evolution signals",
-      "smtpUseTls": "Use TLS",
       "freeSearchDdg": "Enable DuckDuckGo (including DDG via Jina)",
       "freeSearchBing": "Enable Bing",
       "enabled": "Enable",

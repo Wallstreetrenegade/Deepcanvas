@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { JitsiMeeting } from '@jitsi/react-sdk';
 import {
   buildVideoMeetingUrl,
@@ -14,10 +14,13 @@ const MEETING_NETWORK = 'Deep Canvas Network';
 
 interface VideoMeetingWorkspaceProps {
   onExit: () => void;
+  embedded?: boolean;
 }
 
 type JitsiApi = {
   executeCommand: (command: string, ...args: unknown[]) => void;
+  addListener: (event: string, listener: (payload?: Record<string, unknown>) => void) => void;
+  isVideoMuted?: () => Promise<boolean>;
 };
 
 function MeetingSpinner() {
@@ -29,7 +32,7 @@ function MeetingSpinner() {
   );
 }
 
-export function VideoMeetingWorkspace({ onExit }: VideoMeetingWorkspaceProps) {
+export function VideoMeetingWorkspace({ onExit, embedded = false }: VideoMeetingWorkspaceProps) {
   const settings = useVideoMeetingStore((state) => state.settings);
   const activeMeeting = useVideoMeetingStore((state) => state.activeMeeting);
   const isLoaded = useVideoMeetingStore((state) => state.isLoaded);
@@ -45,6 +48,9 @@ export function VideoMeetingWorkspace({ onExit }: VideoMeetingWorkspaceProps) {
   const clearError = useVideoMeetingStore((state) => state.clearError);
   const [copied, setCopied] = useState(false);
   const [roomTouched, setRoomTouched] = useState(false);
+  const [mediaStatus, setMediaStatus] = useState('Camera and microphone will be checked when the room starts.');
+  const [cameraIssue, setCameraIssue] = useState('');
+  const meetingApiRef = useRef<JitsiApi | null>(null);
 
   useEffect(() => {
     if (!isLoaded && !isLoading) void loadSettings();
@@ -95,13 +101,46 @@ export function VideoMeetingWorkspace({ onExit }: VideoMeetingWorkspaceProps) {
 
   const handleApiReady = (api: JitsiApi) => {
     if (!activeMeeting) return;
+    meetingApiRef.current = api;
     api.executeCommand('subject', `${MEETING_BRAND} Room`);
     api.executeCommand('displayName', activeMeeting.displayName);
+    api.executeCommand('setVideoQuality', 720);
+    api.addListener('videoConferenceJoined', () => {
+      setMediaStatus(activeMeeting.startWithVideoMuted ? 'Meeting connected · camera is currently off' : 'Meeting connected · camera is active');
+      setCameraIssue('');
+    });
+    api.addListener('cameraError', (payload) => {
+      const detail = String(payload?.message || payload?.type || 'The browser could not start the selected camera.');
+      setCameraIssue(detail);
+      setMediaStatus('Camera needs attention');
+    });
+    api.addListener('videoMuteStatusChanged', (payload) => {
+      setMediaStatus(payload?.muted === true ? 'Meeting connected · camera is off' : 'Meeting connected · camera is active');
+      if (payload?.muted !== true) setCameraIssue('');
+    });
+  };
+
+  const restartLocalCamera = async () => {
+    const api = meetingApiRef.current;
+    if (!api) return;
+    setMediaStatus('Restarting local camera…');
+    try {
+      const muted = api.isVideoMuted ? await api.isVideoMuted() : false;
+      if (!muted) {
+        api.executeCommand('toggleVideo');
+        await new Promise((resolve) => window.setTimeout(resolve, 500));
+      }
+      api.executeCommand('toggleVideo');
+      setCameraIssue('');
+      setMediaStatus('Camera restarted · waiting for video');
+    } catch {
+      setCameraIssue('Camera restart failed. Choose a different camera from the meeting device menu.');
+    }
   };
 
   return (
     <section className="video-meeting">
-      <header className="video-meeting__topbar">
+      {!embedded ? <header className="video-meeting__topbar">
         <div>
           <div className="feature-workspace__eyebrow">Live Collaboration</div>
           <h2 className="feature-workspace__title">Video Meeting</h2>
@@ -109,7 +148,7 @@ export function VideoMeetingWorkspace({ onExit }: VideoMeetingWorkspaceProps) {
         <button type="button" className="feature-workspace__back feature-workspace__back--inline" onClick={onExit}>
           Back
         </button>
-      </header>
+      </header> : null}
 
       <div className="video-meeting__layout">
         <aside className="video-meeting__panel">
@@ -206,6 +245,12 @@ export function VideoMeetingWorkspace({ onExit }: VideoMeetingWorkspaceProps) {
               <span>{activeMeeting ? 'Live' : roomTouched ? 'Ready to start' : 'Private room generated'}</span>
             </div>
           </div>
+          {activeMeeting ? (
+            <div className={`video-meeting__media-health ${cameraIssue ? 'is-error' : ''}`} role="status">
+              <div><strong>Local media</strong><span>{cameraIssue || mediaStatus}</span></div>
+              <button type="button" onClick={() => void restartLocalCamera()}>Restart camera</button>
+            </div>
+          ) : null}
         </aside>
 
         <main className={`video-meeting__stage ${activeMeeting ? 'is-live' : ''}`}>
@@ -221,6 +266,11 @@ export function VideoMeetingWorkspace({ onExit }: VideoMeetingWorkspaceProps) {
                 prejoinConfig: { enabled: false },
                 startWithAudioMuted: activeMeeting.startWithAudioMuted,
                 startWithVideoMuted: activeMeeting.startWithVideoMuted,
+                enableNoisyMicDetection: true,
+                resolution: 720,
+                constraints: {
+                  video: { height: { ideal: 720, max: 1080 }, width: { ideal: 1280, max: 1920 } },
+                },
               }}
               interfaceConfigOverwrite={{
                 DEFAULT_REMOTE_DISPLAY_NAME: 'Guest',
@@ -241,12 +291,15 @@ export function VideoMeetingWorkspace({ onExit }: VideoMeetingWorkspaceProps) {
               getIFrameRef={(parentNode) => {
                 parentNode.style.height = '100%';
                 parentNode.style.width = '100%';
-                const iframe = parentNode.querySelector('iframe');
+                const iframe = parentNode.tagName === 'IFRAME'
+                  ? parentNode as unknown as HTMLIFrameElement
+                  : parentNode.querySelector('iframe');
                 if (iframe) {
                   iframe.style.height = '100%';
                   iframe.style.width = '100%';
                   iframe.style.border = '0';
                   iframe.title = `${MEETING_BRAND} room`;
+                  iframe.setAttribute('allow', 'camera; microphone; display-capture; autoplay; fullscreen; clipboard-write');
                 }
               }}
             />
@@ -267,3 +320,4 @@ export function VideoMeetingWorkspace({ onExit }: VideoMeetingWorkspaceProps) {
     </section>
   );
 }
+

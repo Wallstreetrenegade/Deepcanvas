@@ -1,0 +1,722 @@
+"""Per-user Google Calendar OAuth and event synchronization."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import secrets
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date as date_type, datetime, timedelta
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from jiuwenclaw import auth
+
+_SCOPES = (
+    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose",
+)
+
+
+def _config() -> dict[str, str]:
+    return {
+        "client_id": os.getenv("GOOGLE_CALENDAR_CLIENT_ID", "").strip(),
+        "client_secret": os.getenv("GOOGLE_CALENDAR_CLIENT_SECRET", "").strip(),
+        "redirect_uri": os.getenv("GOOGLE_CALENDAR_REDIRECT_URI", "").strip(),
+        "encryption_key": os.getenv("GOOGLE_CALENDAR_TOKEN_ENCRYPTION_KEY", "").strip(),
+    }
+
+
+def _require_config() -> dict[str, str]:
+    config = _config()
+    if not all(config.values()):
+        raise auth.AuthError("Google Calendar is not configured yet.", "GOOGLE_CALENDAR_NOT_CONFIGURED")
+    return config
+
+
+def _cipher():  # noqa: ANN202
+    from cryptography.fernet import Fernet
+    raw = _require_config()["encryption_key"].encode()
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(raw).digest()))
+
+
+def _encrypt(value: str) -> str:
+    return _cipher().encrypt(value.encode()).decode()
+
+
+def _decrypt(value: str) -> str:
+    return _cipher().decrypt(value.encode()).decode()
+
+
+def _schema(con) -> None:  # noqa: ANN001
+    con.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS google_calendar_connections (
+            user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            access_token TEXT NOT NULL,
+            refresh_token TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            email TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS google_calendar_oauth_states (
+            state TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            expires_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS google_workspace_capabilities (
+            user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            scopes TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS google_email_send_confirmations (
+            token_hash TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            draft_id TEXT NOT NULL,
+            preview_json TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS google_calendar_change_confirmations (
+            token_hash TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            action TEXT NOT NULL,
+            event_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            preview_json TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS google_calendar_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            action TEXT NOT NULL,
+            event_id TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            source_type TEXT NOT NULL DEFAULT '',
+            source_id TEXT NOT NULL DEFAULT '',
+            outcome TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_google_calendar_audit_user_time
+            ON google_calendar_audit(user_id, created_at DESC);
+        """
+    )
+    con.commit()
+
+
+def _request(url: str, *, token: str = "", data: dict[str, Any] | None = None,
+             method: str | None = None) -> dict[str, Any]:
+    body = urllib.parse.urlencode(data).encode() if data is not None else None
+    headers = {"Accept": "application/json", "User-Agent": "DeepCanvas/1.0"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if body is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    request = urllib.request.Request(url, data=body, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=25) as response:  # noqa: S310
+            raw = response.read().decode()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")
+        raise auth.AuthError(f"Google Calendar request failed: {detail[:300]}", "GOOGLE_CALENDAR_ERROR") from exc
+
+
+def _json_request(url: str, token: str, payload: dict[str, Any] | None, method: str = "POST") -> dict[str, Any]:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        method=method,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=25) as response:  # noqa: S310
+            return json.loads(response.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")
+        raise auth.AuthError(f"Google Calendar request failed: {detail[:300]}", "GOOGLE_CALENDAR_ERROR") from exc
+
+
+def connection_state() -> dict[str, Any]:
+    user = auth.require_current_user()
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        row = con.execute("SELECT email FROM google_calendar_connections WHERE user_id=?", (user["id"],)).fetchone()
+        capabilities = con.execute("SELECT scopes FROM google_workspace_capabilities WHERE user_id=?", (user["id"],)).fetchone()
+    scopes = str(capabilities["scopes"] if capabilities else "")
+    return {"configured": all(_config().values()), "connected": bool(row), "email": row["email"] if row else "",
+            "emailComposeEnabled": "gmail.compose" in scopes}
+
+
+def create_authorization() -> dict[str, str]:
+    user = auth.require_current_user()
+    config = _require_config()
+    state = secrets.token_urlsafe(32)
+    now = int(time.time())
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        con.execute("DELETE FROM google_calendar_oauth_states WHERE expires_at < ? OR user_id=?", (now, user["id"]))
+        con.execute("INSERT INTO google_calendar_oauth_states(state,user_id,expires_at) VALUES(?,?,?)", (state, user["id"], now + 600))
+        con.commit()
+    query = urllib.parse.urlencode({
+        "client_id": config["client_id"], "redirect_uri": config["redirect_uri"],
+        "response_type": "code", "scope": " ".join(_SCOPES), "access_type": "offline",
+        "prompt": "consent", "include_granted_scopes": "true", "state": state,
+    })
+    return {"authorizationUrl": f"https://accounts.google.com/o/oauth2/v2/auth?{query}"}
+
+
+def complete_authorization(query: dict[str, list[str]]) -> tuple[bool, str]:
+    state = (query.get("state") or [""])[0]
+    code = (query.get("code") or [""])[0]
+    if not state or not code:
+        return False, "Missing Google authorization response."
+    config = _require_config()
+    now = int(time.time())
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        row = con.execute("SELECT * FROM google_calendar_oauth_states WHERE state=?", (state,)).fetchone()
+        con.execute("DELETE FROM google_calendar_oauth_states WHERE state=?", (state,))
+        con.commit()
+    if not row or row["expires_at"] < now:
+        return False, "Google authorization expired. Please try again."
+    tokens = _request("https://oauth2.googleapis.com/token", data={
+        "client_id": config["client_id"], "client_secret": config["client_secret"],
+        "code": code, "grant_type": "authorization_code", "redirect_uri": config["redirect_uri"],
+    })
+    access = str(tokens.get("access_token") or "")
+    refresh = str(tokens.get("refresh_token") or "")
+    if not access or not refresh:
+        return False, "Google did not return offline Workspace access. Please reconnect."
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        con.execute(
+            """INSERT INTO google_calendar_connections(user_id,access_token,refresh_token,expires_at,email,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET access_token=excluded.access_token,
+            refresh_token=excluded.refresh_token,expires_at=excluded.expires_at,email=excluded.email,updated_at=excluded.updated_at""",
+            (row["user_id"], _encrypt(access), _encrypt(refresh), now + int(tokens.get("expires_in") or 3600), "", now, now),
+        )
+        con.execute(
+            """INSERT INTO google_workspace_capabilities(user_id,scopes,updated_at) VALUES(?,?,?)
+               ON CONFLICT(user_id) DO UPDATE SET scopes=excluded.scopes,updated_at=excluded.updated_at""",
+            (row["user_id"], " ".join(_SCOPES), now),
+        )
+        con.commit()
+    return True, "Google Calendar and Gmail connected, including controlled email drafting and sending."
+
+
+def _access_token(user_id: str) -> str:
+    config = _require_config()
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        row = con.execute("SELECT * FROM google_calendar_connections WHERE user_id=?", (user_id,)).fetchone()
+        if not row:
+            raise auth.AuthError("Connect Google Calendar first.", "GOOGLE_CALENDAR_NOT_CONNECTED")
+        if row["expires_at"] > int(time.time()) + 60:
+            return _decrypt(row["access_token"])
+        tokens = _request("https://oauth2.googleapis.com/token", data={
+            "client_id": config["client_id"], "client_secret": config["client_secret"],
+            "refresh_token": _decrypt(row["refresh_token"]), "grant_type": "refresh_token",
+        })
+        access = str(tokens.get("access_token") or "")
+        con.execute("UPDATE google_calendar_connections SET access_token=?,expires_at=?,updated_at=? WHERE user_id=?",
+                    (_encrypt(access), int(time.time()) + int(tokens.get("expires_in") or 3600), int(time.time()), user_id))
+        con.commit()
+        return access
+
+
+def _raw_events(user_id: str, time_min: str, time_max: str, max_results: int = 500) -> list[dict[str, Any]]:
+    if not time_min or not time_max:
+        raise ValueError("Calendar time_min and time_max are required")
+    token = _access_token(user_id)
+    query = urllib.parse.urlencode({"timeMin": time_min, "timeMax": time_max, "singleEvents": "true", "orderBy": "startTime", "maxResults": max(1, min(max_results, 2500))})
+    payload = _request(f"https://www.googleapis.com/calendar/v3/calendars/primary/events?{query}", token=token)
+    return [event for event in payload.get("items", []) if isinstance(event, dict) and event.get("status") != "cancelled"]
+
+
+def _event_item(event: dict[str, Any]) -> dict[str, Any] | None:
+    start = event.get("start", {})
+    end = event.get("end", {})
+    start_value = start.get("dateTime") or start.get("date") or ""
+    end_value = end.get("dateTime") or end.get("date") or ""
+    if not start_value:
+        return None
+    all_day = "date" in start
+    attendees = [
+        {"email": str(item.get("email") or ""), "displayName": str(item.get("displayName") or ""), "responseStatus": str(item.get("responseStatus") or "")}
+        for item in event.get("attendees", []) if isinstance(item, dict) and item.get("email")
+    ]
+    return {
+        "id": f"google_{event.get('id', '')}", "title": event.get("summary") or "Untitled event",
+        "notes": event.get("description") or "", "kind": "event", "date": start_value[:10],
+        "startTime": "" if all_day else start_value[11:16], "endTime": "" if all_day else end_value[11:16],
+        "start": start_value, "end": end_value, "allDay": all_day, "location": event.get("location") or "",
+        "attendees": attendees, "meetingUrl": event.get("hangoutLink") or "",
+        "googleEventId": event.get("id"), "googleHtmlLink": event.get("htmlLink"),
+        "createdAt": event.get("created") or "", "updatedAt": event.get("updated") or "",
+    }
+
+
+def list_events(time_min: str, time_max: str) -> dict[str, Any]:
+    user = auth.require_current_user()
+    items = [item for event in _raw_events(user["id"], time_min, time_max) if (item := _event_item(event))]
+    return {"items": items}
+
+
+def search_emails(query: str, max_results: int = 10) -> dict[str, Any]:
+    """Search the current user's Gmail and return safe message summaries."""
+    user = auth.require_current_user()
+    token = _access_token(user["id"])
+    query = str(query or "").strip()
+    if not query:
+        raise ValueError("An email search query is required")
+    params = urllib.parse.urlencode({"q": query, "maxResults": max(1, min(int(max_results), 20))})
+    listing = _request(f"https://gmail.googleapis.com/gmail/v1/users/me/messages?{params}", token=token)
+    messages = []
+    for item in listing.get("messages", []):
+        message_id = str(item.get("id") or "")
+        if not message_id:
+            continue
+        detail = _request(
+            f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{urllib.parse.quote(message_id)}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+            token=token,
+        )
+        headers = {
+            str(entry.get("name") or "").lower(): str(entry.get("value") or "")
+            for entry in detail.get("payload", {}).get("headers", [])
+            if isinstance(entry, dict)
+        }
+        messages.append({
+            "id": message_id, "threadId": detail.get("threadId"), "from": headers.get("from", ""),
+            "to": headers.get("to", ""), "subject": headers.get("subject", "(no subject)"),
+            "date": headers.get("date", ""), "snippet": str(detail.get("snippet") or "")[:500],
+        })
+    return {"query": query, "count": len(messages), "messages": messages}
+
+
+def _require_email_compose(user_id: str) -> str:
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        row = con.execute("SELECT scopes FROM google_workspace_capabilities WHERE user_id=?", (user_id,)).fetchone()
+    if not row or "gmail.compose" not in str(row["scopes"] or ""):
+        raise auth.AuthError(
+            "Reconnect Google Workspace in Settings > Connections to enable controlled email drafting and sending.",
+            "GOOGLE_EMAIL_RECONNECT_REQUIRED",
+        )
+    return _access_token(user_id)
+
+
+def _email_list(value: str) -> str:
+    cleaned = ", ".join(part.strip() for part in str(value or "").split(",") if part.strip())
+    if not cleaned or "\r" in cleaned or "\n" in cleaned or "@" not in cleaned:
+        raise ValueError("A valid email recipient is required")
+    return cleaned[:2000]
+
+
+def create_email_draft(params: dict[str, Any]) -> dict[str, Any]:
+    """Create a Gmail draft and issue a short-lived, exact send confirmation."""
+    from jiuwenclaw.pi_agent import storage
+
+    user = auth.require_current_user()
+    token = _require_email_compose(user["id"])
+    recipient = _email_list(str(params.get("to") or ""))
+    subject = str(params.get("subject") or "").strip()[:500]
+    body = str(params.get("body") or "").strip()
+    if not subject or not body:
+        raise ValueError("Email subject and body are required")
+    message = EmailMessage()
+    message["To"] = recipient
+    message["Subject"] = subject
+    cc = str(params.get("cc") or "").strip()
+    bcc = str(params.get("bcc") or "").strip()
+    if cc:
+        message["Cc"] = _email_list(cc)
+    if bcc:
+        message["Bcc"] = _email_list(bcc)
+    message.set_content(body)
+    attachment_names: list[str] = []
+    attachment_ids = params.get("attachment_ids") if isinstance(params.get("attachment_ids"), list) else []
+    if len(attachment_ids) > 5:
+        raise ValueError("Attach no more than five Storage files per email")
+    total_bytes = 0
+    for file_id in attachment_ids:
+        attachment = storage.agent_get_attachment(str(file_id))
+        raw = attachment["content"]
+        total_bytes += len(raw)
+        if total_bytes > 20 * 1024 * 1024:
+            raise ValueError("Combined email attachments must be 20 MB or smaller")
+        mime = str(attachment["mimeType"] or "application/octet-stream")
+        maintype, subtype = mime.split("/", 1) if "/" in mime else ("application", "octet-stream")
+        message.add_attachment(raw, maintype=maintype, subtype=subtype, filename=attachment["name"])
+        attachment_names.append(str(attachment["name"]))
+    raw_message = base64.urlsafe_b64encode(message.as_bytes()).decode().rstrip("=")
+    created = _json_request("https://gmail.googleapis.com/gmail/v1/users/me/drafts", token, {"message": {"raw": raw_message}})
+    draft_id = str(created.get("id") or "")
+    if not draft_id:
+        raise auth.AuthError("Google did not create the email draft.", "GOOGLE_EMAIL_DRAFT_FAILED")
+    preview = {"to": recipient, "cc": cc, "bcc": bcc, "subject": subject, "body": body, "attachments": attachment_names}
+    confirmation_token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        con.execute("DELETE FROM google_email_send_confirmations WHERE expires_at<? OR user_id=?", (now, user["id"]))
+        con.execute(
+            "INSERT INTO google_email_send_confirmations(token_hash,user_id,draft_id,preview_json,expires_at,created_at) VALUES(?,?,?,?,?,?)",
+            (hashlib.sha256(confirmation_token.encode()).hexdigest(), user["id"], draft_id, json.dumps(preview), now + 900, now),
+        )
+        con.commit()
+    return {
+        "ok": True, "draftCreated": True, "draftId": draft_id, "preview": preview,
+        "confirmationRequired": True, "confirmationToken": confirmation_token,
+        "message": "Show the exact preview to the user and ask them to confirm sending. Do not send in this turn.",
+    }
+
+
+def confirm_email_send(confirmation_token: str) -> dict[str, Any]:
+    user = auth.require_current_user()
+    token = _require_email_compose(user["id"])
+    token_hash = hashlib.sha256(str(confirmation_token or "").encode()).hexdigest()
+    now = int(time.time())
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        row = con.execute(
+            "SELECT draft_id,preview_json,expires_at FROM google_email_send_confirmations WHERE token_hash=? AND user_id=?",
+            (token_hash, user["id"]),
+        ).fetchone()
+        if not row or int(row["expires_at"]) < now:
+            con.execute("DELETE FROM google_email_send_confirmations WHERE token_hash=? AND user_id=?", (token_hash, user["id"]))
+            con.commit()
+            raise ValueError("Email confirmation expired or was not found. Create a new draft.")
+        deleted = con.execute("DELETE FROM google_email_send_confirmations WHERE token_hash=? AND user_id=?", (token_hash, user["id"]))
+        con.commit()
+        if deleted.rowcount != 1:
+            raise ValueError("Email confirmation was already used")
+    sent = _json_request("https://gmail.googleapis.com/gmail/v1/users/me/drafts/send", token, {"id": row["draft_id"]})
+    preview = json.loads(row["preview_json"])
+    return {"ok": True, "sent": True, "messageId": sent.get("id"), "threadId": sent.get("threadId"),
+            "to": preview.get("to"), "subject": preview.get("subject")}
+
+
+def _event_times(params: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
+    date = str(params.get("date") or "").strip()
+    date_type.fromisoformat(date)
+    if bool(params.get("allDay", True)):
+        return {"date": date}, {"date": (date_type.fromisoformat(date) + timedelta(days=1)).isoformat()}
+    timezone = str(params.get("timeZone") or "UTC").strip()
+    ZoneInfo(timezone)
+    start_time = str(params.get("startTime") or "09:00")
+    end_time = str(params.get("endTime") or "10:00")
+    start_dt = datetime.fromisoformat(f"{date}T{start_time}:00").replace(tzinfo=ZoneInfo(timezone))
+    end_dt = datetime.fromisoformat(f"{date}T{end_time}:00").replace(tzinfo=ZoneInfo(timezone))
+    if end_dt <= start_dt:
+        raise ValueError("Calendar event end time must be after its start time")
+    return {"dateTime": start_dt.isoformat(), "timeZone": timezone}, {"dateTime": end_dt.isoformat(), "timeZone": timezone}
+
+
+def _emails(values: Any) -> list[dict[str, str]]:
+    raw = values if isinstance(values, list) else []
+    cleaned = []
+    for value in raw[:50]:
+        email = str(value or "").strip().lower()
+        if "@" not in email or any(char in email for char in "\r\n"):
+            raise ValueError(f"Invalid attendee email: {email[:80]}")
+        cleaned.append({"email": email[:254]})
+    return cleaned
+
+
+def _audit_calendar(user_id: str, action: str, event_id: str, summary: str, outcome: str,
+                    source_type: str = "", source_id: str = "") -> None:
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        con.execute(
+            "INSERT INTO google_calendar_audit(user_id,action,event_id,summary,source_type,source_id,outcome,created_at) VALUES(?,?,?,?,?,?,?,?)",
+            (user_id, action[:40], event_id[:300], summary[:300], source_type[:40], source_id[:200], outcome[:40], int(time.time())),
+        )
+        con.commit()
+
+
+def _sync_event_sources(params: dict[str, Any], event: dict[str, Any]) -> None:
+    """Mirror successful appointments into the current tenant's CRM/Kanban state."""
+    from jiuwenclaw.pi_agent import state as pi_state
+
+    event_id = str(event.get("id") or "")
+    link = str(event.get("htmlLink") or "")
+    lead_id = str(params.get("leadId") or "").strip()
+    task_id = str(params.get("taskId") or "").strip()
+    if lead_id:
+        crm = pi_state.load_feature("crm", default={})
+        if isinstance(crm, dict):
+            for lead in crm.get("leads", []):
+                if isinstance(lead, dict) and str(lead.get("id") or "") == lead_id:
+                    lead.update({"appointmentEventId": event_id, "appointmentUrl": link,
+                                 "appointmentDate": str(params.get("date") or ""),
+                                 "appointmentTime": str(params.get("startTime") or ""),
+                                 "appointmentEndTime": str(params.get("endTime") or ""),
+                                 "updatedAt": datetime.now().astimezone().isoformat(timespec="seconds")})
+                    if str(lead.get("stage") or "").lower() not in {"won", "lost", "closed"}:
+                        lead["stage"] = "set appointment"
+                    pi_state.save_feature("crm", crm)
+                    break
+    kanban = pi_state.load_feature("kanban", default={})
+    if not isinstance(kanban, dict):
+        return
+    if task_id:
+        for task in [*kanban.get("entries", []), *kanban.get("cards", [])]:
+            if isinstance(task, dict) and str(task.get("id") or "") == task_id:
+                task.update({"calendarItemId": f"google_{event_id}", "googleEventId": event_id,
+                             "googleHtmlLink": link, "dueDate": str(params.get("date") or ""),
+                             "dueTime": str(params.get("startTime") or ""),
+                             "endTime": str(params.get("endTime") or "")})
+    item = _event_item(event)
+    if item:
+        existing = [value for value in kanban.get("calendarItems", []) if isinstance(value, dict) and value.get("googleEventId") != event_id]
+        existing.append(item)
+        kanban["calendarItems"] = existing
+    pi_state.save_feature("kanban", kanban)
+
+
+def _sync_changed_event(event_id: str, event: dict[str, Any] | None) -> None:
+    from jiuwenclaw.pi_agent import state as pi_state
+
+    crm = pi_state.load_feature("crm", default={})
+    if isinstance(crm, dict):
+        changed = False
+        item = _event_item(event) if event else None
+        for lead in crm.get("leads", []):
+            if not isinstance(lead, dict) or str(lead.get("appointmentEventId") or "") != event_id:
+                continue
+            changed = True
+            if item:
+                lead.update({"appointmentDate": item.get("date", ""), "appointmentTime": item.get("startTime", ""),
+                             "appointmentEndTime": item.get("endTime", ""),
+                             "appointmentUrl": item.get("googleHtmlLink", ""),
+                             "updatedAt": datetime.now().astimezone().isoformat(timespec="seconds")})
+            else:
+                for key in ("appointmentEventId", "appointmentDate", "appointmentTime", "appointmentEndTime", "appointmentUrl"):
+                    lead.pop(key, None)
+        if changed:
+            pi_state.save_feature("crm", crm)
+    kanban = pi_state.load_feature("kanban", default={})
+    if not isinstance(kanban, dict):
+        return
+    item = _event_item(event) if event else None
+    calendar_items = [value for value in kanban.get("calendarItems", []) if not isinstance(value, dict) or str(value.get("googleEventId") or "") != event_id]
+    if item:
+        calendar_items.append(item)
+    kanban["calendarItems"] = calendar_items
+    for task in [*kanban.get("entries", []), *kanban.get("cards", [])]:
+        if not isinstance(task, dict) or str(task.get("googleEventId") or "") != event_id:
+            continue
+        if item:
+            task.update({"dueDate": item.get("date", ""), "dueTime": item.get("startTime", ""),
+                         "endTime": item.get("endTime", ""), "googleHtmlLink": item.get("googleHtmlLink", "")})
+        else:
+            task.update({"calendarItemId": None, "googleEventId": None, "googleHtmlLink": None})
+    pi_state.save_feature("kanban", kanban)
+
+
+def check_availability(params: dict[str, Any]) -> dict[str, Any]:
+    user = auth.require_current_user()
+    timezone = str(params.get("timeZone") or "America/Chicago")
+    zone = ZoneInfo(timezone)
+    start = datetime.fromisoformat(str(params.get("start") or ""))
+    end = datetime.fromisoformat(str(params.get("end") or ""))
+    start = start.replace(tzinfo=zone) if start.tzinfo is None else start.astimezone(zone)
+    end = end.replace(tzinfo=zone) if end.tzinfo is None else end.astimezone(zone)
+    if end <= start:
+        raise ValueError("Availability end must be after start")
+    events = _raw_events(user["id"], start.isoformat(), end.isoformat())
+    excluded_event_id = str(params.get("excludeEventId") or "")
+    conflicts = []
+    for event in events:
+        if excluded_event_id and str(event.get("id") or "") == excluded_event_id:
+            continue
+        if str(event.get("transparency") or "opaque") == "transparent":
+            continue
+        item = _event_item(event)
+        if item:
+            conflicts.append({key: item.get(key) for key in ("googleEventId", "title", "start", "end", "allDay")})
+    return {"available": not conflicts, "start": start.isoformat(), "end": end.isoformat(), "timeZone": timezone,
+            "conflictCount": len(conflicts), "conflicts": conflicts}
+
+
+def suggest_open_slots(params: dict[str, Any]) -> dict[str, Any]:
+    user = auth.require_current_user()
+    timezone = str(params.get("timeZone") or "America/Chicago")
+    zone = ZoneInfo(timezone)
+    start_date = date_type.fromisoformat(str(params.get("startDate") or ""))
+    end_date = date_type.fromisoformat(str(params.get("endDate") or params.get("startDate") or ""))
+    if end_date < start_date or (end_date - start_date).days > 31:
+        raise ValueError("Slot search must cover between 1 and 32 days")
+    duration = max(15, min(int(params.get("durationMinutes") or 30), 480))
+    increment = max(15, min(int(params.get("incrementMinutes") or 30), 120))
+    work_start = str(params.get("workdayStart") or "09:00")
+    work_end = str(params.get("workdayEnd") or "17:00")
+    range_start = datetime.combine(start_date, datetime.min.time(), zone)
+    range_end = datetime.combine(end_date + timedelta(days=1), datetime.min.time(), zone)
+    busy = []
+    for event in _raw_events(user["id"], range_start.isoformat(), range_end.isoformat(), 2500):
+        if event.get("status") == "cancelled" or event.get("transparency") == "transparent":
+            continue
+        start_raw = str(event.get("start", {}).get("dateTime") or event.get("start", {}).get("date") or "")
+        end_raw = str(event.get("end", {}).get("dateTime") or event.get("end", {}).get("date") or "")
+        if not start_raw or not end_raw:
+            continue
+        event_start = datetime.fromisoformat(start_raw).replace(tzinfo=zone) if len(start_raw) == 10 else datetime.fromisoformat(start_raw).astimezone(zone)
+        event_end = datetime.fromisoformat(end_raw).replace(tzinfo=zone) if len(end_raw) == 10 else datetime.fromisoformat(end_raw).astimezone(zone)
+        busy.append((event_start, event_end))
+    slots = []
+    day = start_date
+    while day <= end_date and len(slots) < max(1, min(int(params.get("maxResults") or 8), 20)):
+        if day.weekday() < 5:
+            cursor = datetime.fromisoformat(f"{day.isoformat()}T{work_start}:00").replace(tzinfo=zone)
+            day_end = datetime.fromisoformat(f"{day.isoformat()}T{work_end}:00").replace(tzinfo=zone)
+            while cursor + timedelta(minutes=duration) <= day_end and len(slots) < max(1, min(int(params.get("maxResults") or 8), 20)):
+                slot_end = cursor + timedelta(minutes=duration)
+                if not any(cursor < busy_end and slot_end > busy_start for busy_start, busy_end in busy):
+                    slots.append({"start": cursor.isoformat(), "end": slot_end.isoformat(), "date": day.isoformat(),
+                                  "startTime": cursor.strftime("%H:%M"), "endTime": slot_end.strftime("%H:%M")})
+                cursor += timedelta(minutes=increment)
+        day += timedelta(days=1)
+    return {"timeZone": timezone, "durationMinutes": duration, "slots": slots}
+
+
+def create_event(params: dict[str, Any]) -> dict[str, Any]:
+    user = auth.require_current_user()
+    token = _access_token(user["id"])
+    start, end = _event_times(params)
+    if (not bool(params.get("allDay", True)) and bool(params.get("checkConflicts", False))
+            and not bool(params.get("allowConflict", False))):
+        conflicts = check_availability({"start": start["dateTime"], "end": end["dateTime"], "timeZone": start["timeZone"]})
+        if not conflicts["available"]:
+            _audit_calendar(user["id"], "create", "", str(params.get("title") or "Untitled"), "blocked_conflict")
+            return {"ok": False, "conflictDetected": True, "conflicts": conflicts["conflicts"],
+                    "message": "This time conflicts with an existing event. Ask the user to choose another slot or explicitly approve creating it anyway."}
+    reminders = [max(0, min(int(value), 40320)) for value in (params.get("reminderMinutes") or [])][:5]
+    payload: dict[str, Any] = {
+        "summary": str(params.get("title") or "Untitled")[:500], "description": str(params.get("notes") or "")[:20000],
+        "location": str(params.get("location") or "")[:1000], "start": start, "end": end,
+        "attendees": _emails(params.get("attendees")),
+        "reminders": {"useDefault": not reminders, **({"overrides": [{"method": "popup", "minutes": value} for value in reminders]} if reminders else {})},
+    }
+    conference = bool(params.get("addVideoMeeting"))
+    if conference:
+        payload["conferenceData"] = {"createRequest": {"requestId": secrets.token_urlsafe(18), "conferenceSolutionKey": {"type": "hangoutsMeet"}}}
+    query = "?conferenceDataVersion=1&sendUpdates=all" if conference or payload["attendees"] else ""
+    try:
+        event = _json_request(f"https://www.googleapis.com/calendar/v3/calendars/primary/events{query}", token, payload)
+        _sync_event_sources(params, event)
+        _audit_calendar(user["id"], "create", str(event.get("id") or ""), payload["summary"], "success",
+                        "crm" if params.get("leadId") else "kanban" if params.get("taskId") else "",
+                        str(params.get("leadId") or params.get("taskId") or ""))
+    except Exception:
+        _audit_calendar(user["id"], "create", "", payload["summary"], "failed")
+        raise
+    item = _event_item(event) or {}
+    return {"ok": True, "googleEventId": event.get("id"), "googleHtmlLink": event.get("htmlLink"),
+            "meetingUrl": event.get("hangoutLink") or "", "event": item}
+
+
+def propose_event_change(params: dict[str, Any]) -> dict[str, Any]:
+    user = auth.require_current_user()
+    event_id = str(params.get("eventId") or "").strip()
+    action = str(params.get("action") or "").strip().lower()
+    if not event_id or action not in {"reschedule", "cancel"}:
+        raise ValueError("eventId and action (reschedule or cancel) are required")
+    token = _access_token(user["id"])
+    current = _request(f"https://www.googleapis.com/calendar/v3/calendars/primary/events/{urllib.parse.quote(event_id, safe='')}", token=token)
+    payload: dict[str, Any] = {}
+    if action == "reschedule":
+        payload["start"], payload["end"] = _event_times(params)
+        availability = check_availability({"start": payload["start"]["dateTime"], "end": payload["end"]["dateTime"],
+                                           "timeZone": payload["start"]["timeZone"], "excludeEventId": event_id})
+    else:
+        availability = None
+    preview = {"action": action, "eventId": event_id, "title": current.get("summary") or "Untitled event",
+               "currentStart": current.get("start"), "currentEnd": current.get("end"),
+               "newStart": payload.get("start"), "newEnd": payload.get("end"),
+               "conflicts": availability.get("conflicts", []) if availability else []}
+    confirmation_token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        con.execute("DELETE FROM google_calendar_change_confirmations WHERE expires_at<? OR user_id=?", (now, user["id"]))
+        con.execute(
+            "INSERT INTO google_calendar_change_confirmations(token_hash,user_id,action,event_id,payload_json,preview_json,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
+            (hashlib.sha256(confirmation_token.encode()).hexdigest(), user["id"], action, event_id,
+             json.dumps(payload), json.dumps(preview), now + 900, now),
+        )
+        con.commit()
+    _audit_calendar(user["id"], f"propose_{action}", event_id, str(preview["title"]), "pending_confirmation")
+    return {"ok": True, "confirmationRequired": True, "confirmationToken": confirmation_token, "preview": preview,
+            "message": "Show this exact change to the user and ask for confirmation. Do not apply it in this turn."}
+
+
+def confirm_event_change(confirmation_token: str) -> dict[str, Any]:
+    user = auth.require_current_user()
+    token_hash = hashlib.sha256(str(confirmation_token or "").encode()).hexdigest()
+    now = int(time.time())
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        row = con.execute("SELECT * FROM google_calendar_change_confirmations WHERE token_hash=? AND user_id=?", (token_hash, user["id"])).fetchone()
+        if not row or int(row["expires_at"]) < now:
+            raise ValueError("Calendar confirmation expired or was not found. Create a new proposal.")
+        deleted = con.execute("DELETE FROM google_calendar_change_confirmations WHERE token_hash=? AND user_id=?", (token_hash, user["id"]))
+        con.commit()
+        if deleted.rowcount != 1:
+            raise ValueError("Calendar confirmation was already used")
+    token = _access_token(user["id"])
+    event_url = f"https://www.googleapis.com/calendar/v3/calendars/primary/events/{urllib.parse.quote(str(row['event_id']), safe='')}?sendUpdates=all"
+    preview = json.loads(row["preview_json"])
+    try:
+        if row["action"] == "cancel":
+            _json_request(event_url, token, None, method="DELETE")
+            _sync_changed_event(str(row["event_id"]), None)
+            result = {"ok": True, "cancelled": True, "eventId": row["event_id"]}
+        else:
+            event = _json_request(event_url, token, json.loads(row["payload_json"]), method="PATCH")
+            _sync_changed_event(str(row["event_id"]), event)
+            result = {"ok": True, "rescheduled": True, "event": _event_item(event)}
+        _audit_calendar(user["id"], str(row["action"]), str(row["event_id"]), str(preview.get("title") or ""), "success")
+        return result
+    except Exception:
+        _audit_calendar(user["id"], str(row["action"]), str(row["event_id"]), str(preview.get("title") or ""), "failed")
+        raise
+
+
+def register_google_calendar_handlers(channel: Any) -> None:
+    async def state(ws, req_id, params, session_id):  # noqa: ANN001, ARG001
+        await channel.send_response(ws, req_id, ok=True, payload=connection_state())
+    async def connect(ws, req_id, params, session_id):  # noqa: ANN001, ARG001
+        await channel.send_response(ws, req_id, ok=True, payload=create_authorization())
+    async def events(ws, req_id, params, session_id):  # noqa: ANN001, ARG001
+        await channel.send_response(ws, req_id, ok=True, payload=list_events(str(params.get("timeMin") or ""), str(params.get("timeMax") or "")))
+    async def create(ws, req_id, params, session_id):  # noqa: ANN001, ARG001
+        await channel.send_response(ws, req_id, ok=True, payload=create_event(params))
+    async def availability(ws, req_id, params, session_id):  # noqa: ANN001, ARG001
+        await channel.send_response(ws, req_id, ok=True, payload=check_availability(params or {}))
+    async def slots(ws, req_id, params, session_id):  # noqa: ANN001, ARG001
+        await channel.send_response(ws, req_id, ok=True, payload=suggest_open_slots(params or {}))
+    async def propose_change(ws, req_id, params, session_id):  # noqa: ANN001, ARG001
+        await channel.send_response(ws, req_id, ok=True, payload=propose_event_change(params or {}))
+    async def confirm_change(ws, req_id, params, session_id):  # noqa: ANN001, ARG001
+        await channel.send_response(ws, req_id, ok=True, payload=confirm_event_change(str((params or {}).get("confirmationToken") or "")))
+    channel.register_method("calendar.google.state", state)
+    channel.register_method("calendar.google.connect", connect)
+    channel.register_method("calendar.google.events", events)
+    channel.register_method("calendar.google.create", create)
+    channel.register_method("calendar.google.availability", availability)
+    channel.register_method("calendar.google.suggest_slots", slots)
+    channel.register_method("calendar.google.propose_change", propose_change)
+    channel.register_method("calendar.google.confirm_change", confirm_change)
+

@@ -3,8 +3,7 @@
 interface ImportMetaEnv {
   readonly VITE_API_BASE?: string;
   readonly VITE_WS_BASE?: string;
-  readonly VITE_CESDK_LICENSE?: string;
-  readonly VITE_CESDK_BASE_URL?: string;
+  readonly VITE_AUTH_BYPASS?: string;
 }
 
 interface ImportMeta {

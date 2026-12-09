@@ -233,3 +233,36 @@
 .toolpanel-status-card__heartbeat-link:hover {
   opacity: 1;
 }
+
+/* Chat reference: right task rail in both themes. */
+.content--chat .toolpanel-shell {
+  border-color: rgba(30, 134, 169, .4);
+  background: linear-gradient(180deg, #04121d, #020a11);
+}
+.content--chat .toolpanel-shell > div { background: transparent; }
+.content--chat .toolpanel-tabs {
+  border-color: rgba(32, 139, 174, .42);
+  background: linear-gradient(180deg, #081d2b, #04121d);
+}
+.content--chat .toolpanel-tab.is-active {
+  border-color: #13ddea;
+  background: linear-gradient(180deg, #078c9c, #075263);
+  color: #fff;
+  box-shadow: 0 0 13px rgba(19,221,234,.28), inset 0 1px 0 rgba(255,255,255,.18);
+}
+
+:root[data-theme="light"] .content--chat .toolpanel-shell {
+  border-color: #ccdaeb;
+  background: linear-gradient(180deg, rgba(246,250,255,.96), rgba(229,239,252,.98));
+}
+:root[data-theme="light"] .content--chat .toolpanel-tabs {
+  border-color: #d2dfef;
+  background: linear-gradient(180deg, #fff, #eff4fb);
+  box-shadow: 0 3px 9px rgba(43,72,110,.09);
+}
+:root[data-theme="light"] .content--chat .toolpanel-tab.is-active {
+  border-color: #4c93f1;
+  background: linear-gradient(180deg, #fff, #e4eefc);
+  color: #081a31;
+  box-shadow: 0 2px 5px rgba(36,82,137,.13);
+}

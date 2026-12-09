@@ -25,8 +25,6 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 
 # Frontend dev project root (contains package.json)
 WEB_DEV_DIR = PACKAGE_DIR / "web"
-PLUNK_DIR = PACKAGE_DIR.parent / "packages" / "plunk"
-OPEN_DESIGN_DIR = PACKAGE_DIR.parent / "packages" / "open-design"
 
 
 def _launch_cwd() -> Path:
@@ -55,30 +53,6 @@ def _build_commands(mode: str) -> list[tuple[str, list[str], Path]]:
                 "please run app/web mode, or use source checkout for frontend dev."
             )
         commands.append(("web-dev", ["npm", "run", "dev"], WEB_DEV_DIR))
-    if mode in ("all", "app", "dev"):
-        commands.extend(_build_optional_sidecars())
-    return commands
-
-
-def _is_env_truthy(name: str, default: bool = False) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    return str(raw).strip().lower() in {"1", "true", "yes", "on"}
-
-
-def _build_optional_sidecars() -> list[tuple[str, list[str], Path]]:
-    commands: list[tuple[str, list[str], Path]] = []
-    if _is_env_truthy("PLUNK_AUTOSTART", default=True) and PLUNK_DIR.exists():
-        commands.append(("plunk", ["npm", "run", "mail:dev"], PACKAGE_DIR.parent))
-    if _is_env_truthy("OPEN_DESIGN_DAEMON_AUTOSTART", default=True) and OPEN_DESIGN_DIR.exists():
-        commands.append(
-            (
-                "open-design-daemon",
-                ["pnpm", "exec", "od", "daemon"],
-                OPEN_DESIGN_DIR,
-            )
-        )
     return commands
 
 

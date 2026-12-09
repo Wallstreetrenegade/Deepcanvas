@@ -3,23 +3,15 @@ import { create } from 'zustand';
 export type FeatureKey =
   | 'storage'
   | 'kanban'
-  | 'creativeStudio'
-  | 'socialStation'
   | 'crm'
-  | 'email'
   | 'leadGen'
   | 'videoMeeting'
-  | 'projectFlow'
-  | 'appBuilder';
+  | 'projectFlow';
 
 export const FEATURE_ORDER: FeatureKey[] = [
   'storage',
   'kanban',
-  'creativeStudio',
-  'socialStation',
-  'appBuilder',
   'crm',
-  'email',
   'leadGen',
   'videoMeeting',
   'projectFlow',
@@ -28,14 +20,10 @@ export const FEATURE_ORDER: FeatureKey[] = [
 export const FEATURE_LABELS: Record<FeatureKey, string> = {
   storage: 'Storage',
   kanban: 'Kanban',
-  creativeStudio: 'Creative Studio',
-  socialStation: 'Social Station',
   crm: 'CRM',
-  email: 'Email',
   leadGen: 'Lead Gen',
   videoMeeting: 'Video Meeting',
   projectFlow: 'Project Flow',
-  appBuilder: 'App Builder',
 };
 
 interface FeatureState {

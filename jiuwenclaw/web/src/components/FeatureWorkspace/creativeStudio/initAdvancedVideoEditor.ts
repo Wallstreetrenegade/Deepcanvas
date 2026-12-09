@@ -1,1 +1,0 @@
-export { initAdvancedVideoEditor } from '../../../imgly';

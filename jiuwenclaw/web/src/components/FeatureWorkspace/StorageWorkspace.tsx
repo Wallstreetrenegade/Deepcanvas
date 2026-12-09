@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Database, FileText, Folder, Image, Search, Upload } from 'lucide-react';
 import {
   useStorageStore,
   type StorageFileItem,
@@ -26,6 +27,12 @@ function formatBytes(bytes: number): string {
     index += 1;
   }
   return `${value.toFixed(value >= 10 || index === 0 ? 0 : 1)} ${units[index]}`;
+}
+
+function formatModified(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString([], { month: 'short', day: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 function fileGlyph(file: StorageFileItem): string {
@@ -137,7 +144,7 @@ export function StorageWorkspace(_: Props) {
           return (
             <div className="storage-ws__provider" key={key}>
               <div className="storage-ws__provider-head">
-                <strong>{label}</strong>
+                <strong><span className={`storage-ws__provider-logo storage-ws__provider-logo--${key}`}>{key === 'googleDrive' ? 'G' : '☁'}</span>{label}</strong>
                 <span className={`storage-ws__status storage-ws__status--${status}`}>{status.replace(/_/g, ' ')}</span>
               </div>
               <div className="storage-ws__provider-controls">
@@ -165,10 +172,10 @@ export function StorageWorkspace(_: Props) {
       </section>
 
       <section className="storage-ws__stats">
-        <div><strong>{files.length}</strong><span>Files</span></div>
-        <div><strong>{folders.length - 1}</strong><span>Folders</span></div>
-        <div><strong>{formatBytes(totals.bytes)}</strong><span>Used</span></div>
-        <div><strong>{totals.images}/{totals.videos}/{totals.documents}</strong><span>Image / Video / Docs</span></div>
+        <div><span className="storage-ws__stat-icon"><FileText /></span><span className="storage-ws__stat-copy"><strong>{files.length}</strong><span>Files</span></span></div>
+        <div><span className="storage-ws__stat-icon"><Folder /></span><span className="storage-ws__stat-copy"><strong>{folders.length - 1}</strong><span>Folders</span></span></div>
+        <div><span className="storage-ws__stat-icon"><Database /></span><span className="storage-ws__stat-copy"><strong>{formatBytes(totals.bytes)}</strong><span>Used</span></span></div>
+        <div><span className="storage-ws__stat-icon"><Image /></span><span className="storage-ws__stat-copy"><strong>{totals.images}/{totals.videos}/{totals.documents}</strong><span>Image / Video / Docs</span></span></div>
       </section>
 
       <div className="storage-ws__main">
@@ -206,11 +213,11 @@ export function StorageWorkspace(_: Props) {
         <main className="storage-ws__content">
           <div className="storage-ws__toolbar">
             <div className="storage-ws__folder-heading">
-              <strong>{activeFolderName}</strong>
+              <strong><Folder />{activeFolderName}</strong>
               {activeFolderId !== 'root' && <span>{folderPath(folders, activeFolderId)}</span>}
             </div>
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search files, notes, type" />
-            <button type="button" onClick={() => fileInputRef.current?.click()} disabled={busy}>Upload</button>
+            <label className="storage-ws__search"><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search files, notes, type..." /></label>
+            <button className="storage-ws__upload" type="button" onClick={() => fileInputRef.current?.click()} disabled={busy}><Upload />Upload</button>
             <input ref={fileInputRef} className="storage-ws__file-input" title="Upload files" type="file" multiple onChange={(event) => handleUpload(event.currentTarget.files)} />
           </div>
 
@@ -225,6 +232,7 @@ export function StorageWorkspace(_: Props) {
             </div>
           )}
 
+          <div className="storage-ws__file-header" aria-hidden="true"><span>Name</span><span>Type</span><span>Size</span><span>Modified</span><span /></div>
           <div className="storage-ws__grid">
             {visibleFiles.map((file) => (
               <article className="storage-ws__file" key={file.id}>
@@ -233,6 +241,9 @@ export function StorageWorkspace(_: Props) {
                 </div>
                 <div className="storage-ws__file-body">
                   <strong title={file.name}>{file.name}</strong>
+                  <span className="storage-ws__file-kind">{file.kind === 'other' ? 'File' : file.kind}</span>
+                  <span className="storage-ws__file-size">{formatBytes(file.sizeBytes)}</span>
+                  <span className="storage-ws__file-modified">{formatModified(file.updatedAt || file.createdAt)}</span>
                   <span>{categoryLookup.get(file.categoryId)?.name || file.categoryId} · {formatBytes(file.sizeBytes)}</span>
                   <select title="File category" value={file.categoryId} onChange={(event) => updateFile(file.id, { categoryId: event.target.value })} disabled={busy}>
                     {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}

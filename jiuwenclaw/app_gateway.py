@@ -57,6 +57,19 @@ logger = logging.getLogger(__name__)
 # Keep gateway idle-finalize fallback aligned with ACP channel default.
 _PROMPT_IDLE_FINALIZE_SECONDS = 3.0
 _PUBLIC_WEB_METHODS = frozenset({"auth.signup", "auth.signin", "auth.me", "auth.signout"})
+_ADMIN_ONLY_METHOD_PREFIXES = (
+    "agent.", "browser.", "channel.", "command.", "config.", "cron.",
+    "extensions.", "files.", "heartbeat.", "memory.", "path.",
+    "permissions.", "skills.", "updater.",
+)
+_ADMIN_ONLY_METHODS = frozenset({"locale.set_conf", "docuseal.save_config"})
+_ADMIN_METHOD_EXEMPTIONS = frozenset({"config.get", "updater.check"})
+
+
+def _method_requires_admin(method: str) -> bool:
+    if method in _ADMIN_METHOD_EXEMPTIONS:
+        return False
+    return method in _ADMIN_ONLY_METHODS or method.startswith(_ADMIN_ONLY_METHOD_PREFIXES)
 
 
 def _normalize_gateway_message(msg):
@@ -572,6 +585,16 @@ class GatewayServer:
                 ok=False,
                 error="Authentication required.",
                 code="UNAUTHENTICATED",
+            )
+            return
+
+        if user and _method_requires_admin(method) and not auth.is_admin(user):
+            await self.send_response(
+                ws,
+                req_id,
+                ok=False,
+                error="Application administrator access is required.",
+                code="ADMIN_REQUIRED",
             )
             return
 

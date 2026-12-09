@@ -7,10 +7,10 @@ from dotenv import load_dotenv
 
 load_dotenv("/home/exclaw/.jiuwenclaw/config/.env")
 
-from jiuwenclaw.pi_agent import app_builder, social_larry, project_flow, feature_llm
+from jiuwenclaw.pi_agent import project_flow, feature_llm
 
 
-for name, mod in [("app_builder", app_builder), ("social_larry", social_larry), ("project_flow", project_flow)]:
+for name, mod in [("project_flow", project_flow)]:
     cfg = mod._llm_config()
     print(
         f"{name}: provider={cfg['provider']!r} base={cfg['api_base']!r} "

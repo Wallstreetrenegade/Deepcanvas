@@ -3,10 +3,11 @@
  */
 
 import { create } from 'zustand';
-import { Session, AgentMode, WebConnectionState } from '../types';
+import { Session, AgentMode, ModelLane, WebConnectionState } from '../types';
 
 const STORAGE_KEY = 'jiuwenclaw_context_compression';
 const MODE_STORAGE_KEY = 'jiuwenclaw_mode';
+const MODEL_LANE_STORAGE_KEY = 'deepcanvas_model_lane';
 
 function loadFromStorage() {
   try {
@@ -49,6 +50,15 @@ function saveModeToStorage(mode: AgentMode) {
 }
 
 const DEFAULT_MODE: AgentMode = 'agent.plan';
+
+function loadModelLane(): ModelLane {
+  try {
+    const stored = localStorage.getItem(MODEL_LANE_STORAGE_KEY);
+    return stored === 'free' ? 'free' : 'main';
+  } catch {
+    return 'main';
+  }
+}
 
 function normalizeAgentMode(mode: unknown): AgentMode {
   if (typeof mode !== 'string') return DEFAULT_MODE;
@@ -110,6 +120,7 @@ interface SessionState {
   currentSession: Session | null;
   sessions: Session[];
   mode: AgentMode;
+  modelLane: ModelLane;
   isConnected: boolean;
   availableTools: string[];
   connectionStats: ConnectionStats;
@@ -131,6 +142,7 @@ interface SessionState {
   updateSession: (sessionId: string, updates: Partial<Session>) => void;
   removeSession: (sessionId: string) => void;
   setMode: (mode: AgentMode) => void;
+  setModelLane: (lane: ModelLane) => void;
   setConnected: (connected: boolean) => void;
   setAvailableTools: (tools: string[]) => void;
   setConnectionStats: (stats: Partial<ConnectionStats>) => void;
@@ -153,6 +165,7 @@ export const useSessionStore = create<SessionState>((set) => ({
   currentSession: null,
   sessions: [],
   mode: loadModeFromStorage(),
+  modelLane: loadModelLane(),
   isConnected: false,
   availableTools: [],
   connectionStats: {
@@ -222,6 +235,11 @@ export const useSessionStore = create<SessionState>((set) => ({
     const normalizedMode = normalizeAgentMode(mode);
     saveModeToStorage(normalizedMode);
     set({ mode: normalizedMode });
+  },
+
+  setModelLane: (lane) => {
+    localStorage.setItem(MODEL_LANE_STORAGE_KEY, lane);
+    set({ modelLane: lane });
   },
 
   setConnected: (connected) => {
@@ -388,3 +406,4 @@ export const useSessionStore = create<SessionState>((set) => ({
     });
   },
 }));
+

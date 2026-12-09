@@ -4,11 +4,20 @@
 
 from __future__ import annotations
 
+import os
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import urlsplit
 
-_ALLOWED_WS_ORIGIN_HOSTS = {"127.0.0.1", "localhost"}
+_ALLOWED_WS_ORIGIN_HOSTS = {
+    "127.0.0.1",
+    "localhost",
+    *{
+        host.strip().lower()
+        for host in os.getenv("ALLOWED_WS_ORIGIN_HOSTS", "").split(",")
+        if host.strip()
+    },
+}
 _FORBIDDEN_BODY = b"Forbidden: Origin not allowed\n"
 
 
@@ -19,7 +28,7 @@ def is_allowed_browser_origin(origin: str | None) -> bool:
         parsed = urlsplit(origin)
     except ValueError:
         return False
-    return parsed.hostname in _ALLOWED_WS_ORIGIN_HOSTS
+    return bool(parsed.hostname and parsed.hostname.lower() in _ALLOWED_WS_ORIGIN_HOSTS)
 
 
 def extract_handshake_request(args: tuple[Any, ...]) -> tuple[str, Any]:

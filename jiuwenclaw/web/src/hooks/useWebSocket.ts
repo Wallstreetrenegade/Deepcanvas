@@ -40,6 +40,7 @@ import {
 const WS_RECONNECT_EVENT = 'jiuwenclaw:ws-reconnect-request';
 
 interface UseWebSocketOptions {
+  enabled?: boolean;
   activeSessionId?: string;
   provider?: string;
   apiKey?: string;
@@ -114,6 +115,7 @@ function makeEventDedupKey(eventName: string, payload: Record<string, unknown>):
 
 export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   const {
+    enabled = true,
     activeSessionId,
     provider,
     apiKey,
@@ -126,9 +128,11 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     onError,
   } = options;
 
-  const [isConnected, setIsConnected] = useState(false);
+  const [isConnected, setIsConnected] = useState(
+    () => webClient.getState() === 'ready'
+  );
   const [connectionState, setConnectionState] =
-    useState<WebConnectionState>('idle');
+    useState<WebConnectionState>(() => webClient.getState());
   const userInputVersionRef = useRef(0);
   const activeSessionIdRef = useRef(activeSessionId);
   const onConnectRef = useRef(onConnect);
@@ -154,11 +158,10 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     markTimedOutExecutions,
     updateSubtask,
     clearSubtasks,
-    clearMessages,
     setPendingQuestion,
     removeFromTaskQueue,
   } = useChatStore();
-  const { setTodos, clearTodos } = useTodoStore();
+  const { setTodos } = useTodoStore();
   const {
     setMode,
     setConnected,
@@ -1000,6 +1003,12 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   ]);
 
   useEffect(() => {
+    if (!enabled) {
+      setIsConnected(false);
+      setConnectionState('closed');
+      setConnected(false);
+      return;
+    }
     const connectOptions: WebConnectOptions = {
       provider,
       apiKey,
@@ -1016,9 +1025,6 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
 
     return () => {
       webClient.disconnect();
-      clearMessages();
-      clearTodos();
-      clearSubtasks();
       setConnected(false);
       // 不再重置上下文压缩信息，保持本地存储的状态
       // setContextCompressionStats(null);
@@ -1026,22 +1032,17 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
       setConnectionStats({ state: 'closed', inflight: 0 });
     };
   }, [
+    enabled,
     apiBase,
     apiKey,
     authToken,
-    clearMessages,
-    clearSubtasks,
-    clearTodos,
     model,
     projectPath,
     provider,
-    setContextCompressionStats,
-    setConnectionStats,
-    setConnected,
-    setHeartbeatStatus,
   ]);
 
   useEffect(() => {
+    if (!enabled) return;
     const connectOptions: WebConnectOptions = {
       provider,
       apiKey,
@@ -1063,10 +1064,10 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     return () => {
       window.removeEventListener(WS_RECONNECT_EVENT, reconnectByDebugToggle);
     };
-  }, [apiBase, apiKey, authToken, model, projectPath, provider, setConnectionStats]);
+  }, [apiBase, apiKey, authToken, enabled, model, projectPath, provider, setConnectionStats]);
 
   useEffect(() => {
-    const unsub = webClient.onStateChange((state) => {
+    const applyConnectionState = (state: WebConnectionState) => {
       setConnectionState(state);
       const connected = state === 'ready';
       setIsConnected(connected);
@@ -1079,7 +1080,11 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
       if (!connected && (state === 'reconnecting' || state === 'closed')) {
         onDisconnectRef.current?.();
       }
-    });
+    };
+    const unsub = webClient.onStateChange(applyConnectionState);
+    // connect() may finish before this effect subscribes on a fast server.
+    // Always reconcile with the singleton's current state after subscribing.
+    applyConnectionState(webClient.getState());
     return () => {
       unsub();
     };

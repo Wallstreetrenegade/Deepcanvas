@@ -12,6 +12,8 @@ import { useChatStore } from '../../stores';
 
 interface MessageListProps {
   messages: Message[];
+  onEditMessage: (message: Message, content: string) => Promise<void>;
+  onDeleteMessage: (message: Message) => Promise<void>;
 }
 
 type TimelineItem =
@@ -124,7 +126,7 @@ function buildRenderItems(items: TimelineItem[]): RenderItem[] {
   return renderItems;
 }
 
-export function MessageList({ messages }: MessageListProps) {
+export function MessageList({ messages, onEditMessage, onDeleteMessage }: MessageListProps) {
   const { toolExecutions, toolExecutionOrder } = useChatStore();
   const executions = useMemo(
     () => toolExecutionOrder
@@ -150,6 +152,8 @@ export function MessageList({ messages }: MessageListProps) {
             <MessageItem
               key={item.key}
               message={item.message}
+              onEdit={onEditMessage}
+              onDelete={onDeleteMessage}
             />
           );
         }
@@ -163,3 +167,4 @@ export function MessageList({ messages }: MessageListProps) {
     </div>
   );
 }
+

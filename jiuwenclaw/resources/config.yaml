@@ -183,12 +183,6 @@ tools:
   - todo
   - skill
 
-email_settings:
-  email_address: ${EMAIL_ADDRESS}
-  token: ${EMAIL_TOKEN}
-  smtp_server: ${SMTP_SERVER:-smtp.gmail.com}
-  port: ${EMAIL_PORT:-587}
-
 embed:
   embed_api_key: ${EMBED_API_KEY}
   embed_base_url: ${EMBED_API_BASE}

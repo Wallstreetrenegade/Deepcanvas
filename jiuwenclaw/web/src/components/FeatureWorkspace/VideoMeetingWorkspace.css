@@ -394,3 +394,145 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Deep Canvas meeting reference — dark navy/cyan. */
+:root:not([data-theme="light"]) .video-meeting {
+  background:
+    radial-gradient(720px 380px at 76% 18%,rgba(0,109,180,.09),transparent 70%),
+    linear-gradient(145deg,#031421,#020a12 60%,#03111c);
+}
+:root:not([data-theme="light"]) .video-meeting__panel {
+  gap:.85rem;
+  border-color:rgba(30,128,165,.38);
+  background:linear-gradient(180deg,#04131f,#020b13);
+  box-shadow:inset -1px 0 rgba(74,210,246,.04);
+}
+:root:not([data-theme="light"]) .video-meeting__field span,
+:root:not([data-theme="light"]) .video-meeting__invite>span,
+:root:not([data-theme="light"]) .video-meeting__brand-card>span { color:#a7bbca; }
+:root:not([data-theme="light"]) .video-meeting__field input {
+  border-color:rgba(34,125,158,.48);
+  background:linear-gradient(180deg,#0a1c29,#06131e);
+  color:#f3f8fd;
+  box-shadow:inset 0 1px 4px rgba(0,0,0,.3);
+}
+:root:not([data-theme="light"]) .video-meeting__inline-control button,
+:root:not([data-theme="light"]) .video-meeting__secondary,
+:root:not([data-theme="light"]) .video-meeting__invite button,
+:root:not([data-theme="light"]) .video-meeting__invite a {
+  border-color:rgba(38,130,164,.45);
+  background:linear-gradient(180deg,#102638,#091925);
+  color:#e8f2f8;
+  box-shadow:inset 0 1px 0 rgba(103,220,255,.05);
+}
+:root:not([data-theme="light"]) .video-meeting__toggle {
+  border-color:rgba(35,126,160,.43);
+  background:linear-gradient(180deg,#0a1d2a,#06141f);
+  color:#edf6fb;
+}
+:root:not([data-theme="light"]) .video-meeting__toggle input { accent-color:#10bde6; }
+:root:not([data-theme="light"]) .video-meeting__primary {
+  border-color:#16d9f5;
+  background:linear-gradient(180deg,#12c9fa,#0875dc);
+  color:#fff;
+  box-shadow:0 5px 14px rgba(6,130,223,.28),inset 0 1px 0 rgba(255,255,255,.27);
+}
+:root:not([data-theme="light"]) .video-meeting__brand-card,
+:root:not([data-theme="light"]) .video-meeting__invite,
+:root:not([data-theme="light"]) .video-meeting__notes {
+  border-color:rgba(35,132,168,.42);
+  background:linear-gradient(145deg,#0a1d2a,#061520);
+  box-shadow:inset 0 1px 0 rgba(89,220,255,.06),0 5px 14px rgba(0,0,0,.22);
+}
+:root:not([data-theme="light"]) .video-meeting__brand-card strong,
+:root:not([data-theme="light"]) .video-meeting__invite strong { color:#fff; }
+:root:not([data-theme="light"]) .video-meeting__brand-card p,
+:root:not([data-theme="light"]) .video-meeting__invite p { color:#b0c2cf; }
+:root:not([data-theme="light"]) .video-meeting__stage {
+  background:
+    radial-gradient(700px 420px at 50% 45%,rgba(4,48,80,.22),transparent 72%),
+    linear-gradient(145deg,#020c15,#02080e 62%,#03111c);
+}
+:root:not([data-theme="light"]) .video-meeting__empty-icon {
+  border-color:#0da8ff;
+  background:linear-gradient(145deg,#092b4a,#071b30);
+  color:#0bbdff;
+  box-shadow:0 0 16px rgba(11,164,255,.13);
+}
+:root:not([data-theme="light"]) .video-meeting__empty h3 { color:#f8fbff; }
+:root:not([data-theme="light"]) .video-meeting__empty p { color:#c4d1db; }
+
+/* Deep Canvas meeting reference — bright white/blue. */
+:root[data-theme="light"] .video-meeting {
+  color:#0b1a30;
+  background:linear-gradient(145deg,#fbfcfe,#f3f6fa 62%,#edf2f8);
+}
+:root[data-theme="light"] .video-meeting__panel {
+  gap:.85rem;
+  border-color:#d1dce9;
+  background:linear-gradient(180deg,rgba(250,252,255,.97),rgba(240,245,251,.98));
+  box-shadow:inset -1px 0 #fff,3px 0 10px rgba(44,74,112,.06);
+}
+:root[data-theme="light"] .video-meeting__field span,
+:root[data-theme="light"] .video-meeting__invite>span,
+:root[data-theme="light"] .video-meeting__brand-card>span { color:#34455d; }
+:root[data-theme="light"] .video-meeting__field input {
+  border-color:#d9e1eb;
+  background:rgba(255,255,255,.94);
+  color:#07182f;
+  box-shadow:inset 0 1px 2px rgba(35,64,99,.04);
+}
+:root[data-theme="light"] .video-meeting__field input:focus {
+  border-color:#408df4;
+  box-shadow:0 0 0 3px rgba(64,141,244,.13);
+}
+:root[data-theme="light"] .video-meeting__inline-control button,
+:root[data-theme="light"] .video-meeting__secondary,
+:root[data-theme="light"] .video-meeting__invite button,
+:root[data-theme="light"] .video-meeting__invite a {
+  border-color:#d7dfe9;
+  background:linear-gradient(180deg,#fff,#edf1f6);
+  color:#0b1b31;
+  box-shadow:0 2px 6px rgba(43,72,108,.08);
+}
+:root[data-theme="light"] .video-meeting__toggle {
+  border-color:#dde4ed;
+  background:rgba(255,255,255,.9);
+  color:#17283e;
+}
+:root[data-theme="light"] .video-meeting__toggle input { accent-color:#0c72ed; }
+:root[data-theme="light"] .video-meeting__primary {
+  border-color:#0e6ff0;
+  background:linear-gradient(180deg,#3b9dff,#1375ee);
+  color:#031329;
+  box-shadow:0 5px 13px rgba(13,104,229,.22),inset 0 1px 0 rgba(255,255,255,.34);
+}
+:root[data-theme="light"] .video-meeting__brand-card,
+:root[data-theme="light"] .video-meeting__invite,
+:root[data-theme="light"] .video-meeting__notes {
+  border-color:#dbe3ed;
+  background:linear-gradient(145deg,#fff,#f5f7fa);
+  box-shadow:0 3px 9px rgba(39,68,105,.07),inset 0 1px 0 #fff;
+}
+:root[data-theme="light"] .video-meeting__brand-card strong,
+:root[data-theme="light"] .video-meeting__invite strong { color:#07162b; }
+:root[data-theme="light"] .video-meeting__brand-card p,
+:root[data-theme="light"] .video-meeting__invite p { color:#4e5f75; }
+:root[data-theme="light"] .video-meeting__error {
+  border-color:#ff8d95;
+  background:linear-gradient(145deg,#fff1f2,#ffe1e3);
+  color:#d20b1b;
+}
+:root[data-theme="light"] .video-meeting__stage {
+  background:
+    radial-gradient(760px 430px at 50% 45%,rgba(214,227,245,.28),transparent 72%),
+    linear-gradient(145deg,#fff,#f8fafc 65%,#f0f4f9);
+}
+:root[data-theme="light"] .video-meeting__empty-icon {
+  border-color:#85b7f8;
+  background:linear-gradient(145deg,#f3f8ff,#deebff);
+  color:#0871ed;
+  box-shadow:0 4px 12px rgba(35,105,203,.09);
+}
+:root[data-theme="light"] .video-meeting__empty h3 { color:#07172d; }
+:root[data-theme="light"] .video-meeting__empty p { color:#475a72; }

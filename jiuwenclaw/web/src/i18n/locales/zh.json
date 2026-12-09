@@ -120,21 +120,9 @@
           "badge": "KB",
           "title": "Kanban"
         },
-        "creativeStudio": {
-          "badge": "CS",
-          "title": "Creative Studio"
-        },
-        "socialStation": {
-          "badge": "SS",
-          "title": "Social Station"
-        },
         "crm": {
           "badge": "CRM",
           "title": "CRM"
-        },
-        "email": {
-          "badge": "EM",
-          "title": "Email"
         },
         "leadGen": {
           "badge": "LG",
@@ -147,10 +135,6 @@
         "projectFlow": {
           "badge": "PF",
           "title": "Project Flow"
-        },
-        "appBuilder": {
-          "badge": "AB",
-          "title": "App Builder"
         }
       }
     }
@@ -460,37 +444,13 @@
     "enterValue": "请输入配置值",
     "keys": {
       "featuresProvider": "功能模型提供商",
-      "featuresProviderPlaceholder": "选择供功能智能体与 App Builder 使用的提供商",
+      "featuresProviderPlaceholder": "选择供功能智能体使用的提供商",
       "featuresModel": "功能模型",
-      "featuresModelPlaceholder": "填写供功能智能体与 App Builder 使用的模型名",
+      "featuresModelPlaceholder": "填写供功能智能体使用的模型名",
       "featuresApiBase": "功能 API Base",
       "featuresApiBasePlaceholder": "https://api.openai.com/v1",
       "featuresApiKey": "功能 API Key",
-      "featuresApiKeyPlaceholder": "填写供 PI 功能智能体和 App Builder 共用的 API Key",
-      "emailEngine": "邮件引擎",
-      "emailEnginePlaceholder": "选择发送邮件的供应商",
-      "emailFromAddress": "发件地址",
-      "emailFromAddressPlaceholder": "hello@deepcanvas.ai",
-      "emailReplyTo": "回复地址",
-      "emailReplyToPlaceholder": "reply@deepcanvas.ai",
-      "emailApiBase": "邮件 API Base",
-      "emailApiBasePlaceholder": "https://mail-api.deepcanvas.ai",
-      "emailApiKey": "邮件 API Key",
-      "emailApiKeyPlaceholder": "填写 Plunk Secret Key",
-      "emailDomain": "发送域名",
-      "emailDomainPlaceholder": "deepcanvas.ai",
-      "plunkProjectId": "Plunk 项目 ID",
-      "plunkProjectIdPlaceholder": "用于同步域名状态的项目 ID",
-      "plunkSecretKey": "Plunk Secret Key",
-      "plunkSecretKeyPlaceholder": "sk_...",
-      "smtpHost": "SMTP 主机",
-      "smtpHostPlaceholder": "smtp.gmail.com",
-      "smtpPort": "SMTP 端口",
-      "smtpPortPlaceholder": "587",
-      "smtpUsername": "SMTP 用户名",
-      "smtpUsernamePlaceholder": "SMTP 登录用户名",
-      "smtpPassword": "SMTP 密码",
-      "smtpPasswordPlaceholder": "SMTP 密码或应用密码",
+      "featuresApiKeyPlaceholder": "填写供 PI 功能智能体使用的 API Key",
       "freeSearchProxyUrl": "\u534e\u4e3a\u4ee3\u7406\u5730\u5740",
       "freeSearchProxyUrlPlaceholder": "http://username:password@proxyhk.huawei.com:8080",
       "memoryForbiddenEnabled": "启用",
@@ -515,19 +475,17 @@
       "modelVision": { "label": "视觉模型", "hint": "图像理解（可选）" },
       "model": { "label": "模型配置", "hint": "模型服务与鉴权参数" },
       "embed": { "label": "Embed配置", "hint": "Embed 服务与鉴权参数" },
-      "featuresApi": { "label": "功能配置", "hint": "供 PI 功能智能体与 App Builder 使用的提供商、模型、Base URL 与 API Key" },
+      "featuresApi": { "label": "功能配置", "hint": "供 PI 功能智能体使用的提供商、模型、Base URL 与 API Key" },
       "thirdParty": { "label": "第三方服务配置", "hint": "API Key 配置" },
       "freeSearch": { "label": "免费搜索引擎配置", "hint": "控制搜索引擎启用和企业内网华为代理" },
       "evolution": { "label": "自演进配置", "hint": "Skills 在线自演进参数" },
       "contextEngine": { "label": "上下文压缩", "hint": "控制对话上下文是否启用压缩" },
       "permissions": { "label": "工具安全护栏", "hint": "控制工具调用时的权限检查" },
       "memory": { "label": "记忆系统敏感信息过滤", "hint": "配置禁止写入记忆的敏感信息类型" },
-      "email": { "label": "邮箱配置", "hint": "邮件账号与令牌参数" },
       "other": { "label": "其他配置", "hint": "未归类的扩展参数" }
     },
     "booleanLabels": {
       "evolutionAutoScan": "自动检测可演进信号",
-      "smtpUseTls": "启用 TLS",
       "freeSearchDdg": "启用 DuckDuckGo（含 DDG via Jina）",
       "freeSearchBing": "启用 Bing",
       "enabled": "启用",

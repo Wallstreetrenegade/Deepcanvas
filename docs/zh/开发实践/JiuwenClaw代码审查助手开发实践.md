@@ -1666,7 +1666,6 @@ Agent 会按照技能指引执行审查流程，返回包含评分、问题列�
 
 ### 安全 (72)
 
-- `app.py:130` [B105] Possible hardcoded password: 'EMAIL_TOKEN'
   > 硬编码密码字符串
 - `database.py:654` [B608] Possible SQL injection vector
   > SQL 注入风险

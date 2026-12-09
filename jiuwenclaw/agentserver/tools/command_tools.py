@@ -17,6 +17,7 @@ from typing import Sequence
 from openjiuwen.core.foundation.tool import tool
 
 from jiuwenclaw.utils import get_agent_workspace_dir
+from jiuwenclaw import auth
 
 
 _DANGEROUS_COMMAND_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -229,6 +230,8 @@ async def mcp_exec_command(
     shell_type: str = "auto",
     background: bool = False,
 ) -> str:
+    if not auth.is_admin():
+        return "[ERROR]: application administrator access is required."
     command = (command or "").strip()
     if not command:
         return "[ERROR]: command cannot be empty."

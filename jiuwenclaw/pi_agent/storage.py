@@ -128,6 +128,104 @@ def _save_state(state: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
+def agent_list_files(query: str = "", limit: int = 50) -> dict[str, Any]:
+    """Return tenant-scoped storage metadata for the clean chat agent."""
+    state = _load_state()
+    needle = str(query or "").strip().lower()
+    rows = []
+    for item in state.get("files", []):
+        if not isinstance(item, dict):
+            continue
+        haystack = " ".join(str(item.get(key) or "") for key in ("name", "mimeType", "kind", "notes")).lower()
+        if needle and needle not in haystack:
+            continue
+        rows.append({key: item.get(key) for key in ("id", "name", "mimeType", "kind", "sizeBytes", "folderId", "categoryId", "notes", "createdAt", "updatedAt")})
+    return {"count": len(rows), "files": rows[:max(1, min(int(limit), 100))]}
+
+
+def agent_read_text_file(file_id: str) -> dict[str, Any]:
+    state = _load_state()
+    item = next((row for row in state.get("files", []) if isinstance(row, dict) and row.get("id") == file_id), None)
+    if not item:
+        raise ValueError("Storage file not found")
+    mime_type = str(item.get("mimeType") or "")
+    name = str(item.get("name") or "")
+    if not (mime_type.startswith("text/") or name.lower().endswith((".txt", ".md", ".csv", ".json"))):
+        raise ValueError("This file type cannot be read as text yet")
+    path = Path(str(item.get("diskPath") or ""))
+    if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
+        raise ValueError("The stored file is missing or too large to read in chat")
+    return {"id": file_id, "name": name, "content": path.read_text(encoding="utf-8", errors="replace")}
+
+
+def agent_get_attachment(file_id: str, max_bytes: int = 10 * 1024 * 1024) -> dict[str, Any]:
+    """Return a tenant-scoped Storage file for an approved outbound attachment."""
+    state = _load_state()
+    item = next((row for row in state.get("files", []) if isinstance(row, dict) and row.get("id") == file_id), None)
+    if not item:
+        raise ValueError("Storage attachment not found")
+    path = Path(str(item.get("diskPath") or ""))
+    if not path.is_file():
+        raise ValueError("The stored attachment is missing")
+    if path.stat().st_size > max(1, int(max_bytes)):
+        raise ValueError("Email attachments must be 10 MB or smaller")
+    return {
+        "id": file_id,
+        "name": _safe_name(str(item.get("name") or path.name)),
+        "mimeType": str(item.get("mimeType") or "application/octet-stream"),
+        "content": path.read_bytes(),
+    }
+
+
+def agent_create_text_file(name: str, content: str, notes: str = "") -> dict[str, Any]:
+    name = _safe_name(name)
+    if not name.lower().endswith((".txt", ".md", ".csv", ".json")):
+        name += ".txt"
+    raw = str(content or "").encode("utf-8")
+    if not raw or len(raw) > 2 * 1024 * 1024:
+        raise ValueError("Text files must contain between 1 byte and 2 MB")
+    state = _load_state()
+    file_id = uuid.uuid4().hex
+    disk_path = _storage_dir() / "files" / f"{file_id}{Path(name).suffix.lower()}"
+    disk_path.write_bytes(raw)
+    item = {
+        "id": file_id, "name": name, "mimeType": "text/plain", "kind": "document",
+        "sizeBytes": len(raw), "extension": Path(name).suffix.lower(), "folderId": _ROOT_FOLDER_ID,
+        "categoryId": "documents", "diskPath": str(disk_path), "thumbnailPath": "",
+        "thumbnailDataUrl": "", "notes": str(notes or "")[:10000], "createdAt": _now_iso(), "updatedAt": _now_iso(),
+    }
+    state["files"].insert(0, item)
+    _save_state(state)
+    return {key: item.get(key) for key in ("id", "name", "mimeType", "sizeBytes", "notes", "createdAt")}
+
+
+def agent_update_text_file(file_id: str, content: str) -> dict[str, Any]:
+    state = _load_state()
+    item = next((row for row in state.get("files", []) if isinstance(row, dict) and row.get("id") == file_id), None)
+    if not item:
+        raise ValueError("Storage file not found")
+    agent_read_text_file(file_id)
+    raw = str(content or "").encode("utf-8")
+    if not raw or len(raw) > 2 * 1024 * 1024:
+        raise ValueError("Text files must contain between 1 byte and 2 MB")
+    Path(str(item["diskPath"])).write_bytes(raw)
+    item["sizeBytes"] = len(raw)
+    item["updatedAt"] = _now_iso()
+    _save_state(state)
+    return {"id": file_id, "name": item.get("name"), "sizeBytes": len(raw), "updatedAt": item["updatedAt"]}
+
+
+def agent_delete_file(file_id: str) -> dict[str, Any]:
+    state = _load_state()
+    item = next((row for row in state.get("files", []) if isinstance(row, dict) and row.get("id") == file_id), None)
+    if not item:
+        raise ValueError("Storage file not found")
+    _delete_physical_file(item)
+    state["files"] = [row for row in state.get("files", []) if not isinstance(row, dict) or row.get("id") != file_id]
+    _save_state(state)
+    return {"deleted": True, "id": file_id, "name": item.get("name")}
+
+
 def _safe_name(name: str) -> str:
     text = (name or "").strip().replace("\x00", "")
     return text[:180] or "untitled"

@@ -1,0 +1,55 @@
+.meeting-support { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; width: 100%; background: var(--bg); }
+.meeting-support__header { display: grid; grid-template-columns: minmax(12rem, 1fr) auto minmax(12rem, 1fr); align-items: center; gap: 1rem; border-bottom: 1px solid var(--border); padding: .85rem 1.1rem; }
+.meeting-support__header > :last-child { justify-self: end; }
+.meeting-support__tabs { display: flex; gap: .35rem; padding: .25rem; border: 1px solid var(--border); border-radius: .7rem; background: var(--panel); }
+.meeting-support__tabs button { border: 1px solid transparent; border-radius: .5rem; background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-size: .78rem; font-weight: 800; padding: .6rem .9rem; }
+.meeting-support__tabs button:hover { color: var(--text-strong); }
+.meeting-support__tabs button.is-active { border-color: color-mix(in oklab, var(--accent) 42%, var(--border)); background: color-mix(in oklab, var(--accent) 13%, var(--card)); color: var(--text-strong); }
+.meeting-support__body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.meeting-support__body > .video-meeting { flex: 1; min-height: 0; }
+@media (max-width: 760px) { .meeting-support__header { grid-template-columns: 1fr auto; } .meeting-support__tabs { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; } .meeting-support__tabs button { flex: 1; } }
+
+/* Polished Video Meeting shell — electric navy in dark mode. */
+:root:not([data-theme="light"]) .meeting-support {
+  background:linear-gradient(145deg,#03131f,#020a12 58%,#03111c);
+}
+:root:not([data-theme="light"]) .meeting-support__header {
+  border-color:rgba(31,139,178,.36);
+  background:linear-gradient(180deg,#061827,#030d17);
+  box-shadow:inset 0 1px 0 rgba(78,218,255,.04);
+}
+:root:not([data-theme="light"]) .meeting-support__tabs {
+  border-color:rgba(35,139,176,.44);
+  background:#061522;
+}
+:root:not([data-theme="light"]) .meeting-support__tabs button { color:#a9bfce; }
+:root:not([data-theme="light"]) .meeting-support__tabs button.is-active {
+  border-color:#19cfee;
+  background:linear-gradient(180deg,#087fa9,#075272);
+  color:#fff;
+  box-shadow:0 0 12px rgba(25,207,238,.22),inset 0 1px 0 rgba(255,255,255,.16);
+}
+
+/* Frosted white/blue meeting shell in light mode. */
+:root[data-theme="light"] .meeting-support {
+  color:#08182e;
+  background:linear-gradient(145deg,#f9fbff,#f0f5fc 58%,#e7eff9);
+}
+:root[data-theme="light"] .meeting-support__header {
+  border-color:#d4deeb;
+  background:rgba(255,255,255,.86);
+  box-shadow:0 3px 10px rgba(44,72,107,.07),inset 0 1px 0 #fff;
+}
+:root[data-theme="light"] .meeting-support__tabs {
+  border-color:#d4deeb;
+  background:linear-gradient(180deg,#fff,#f1f4f9);
+  box-shadow:0 2px 7px rgba(37,69,110,.08);
+}
+:root[data-theme="light"] .meeting-support__tabs button { color:#273a54; }
+:root[data-theme="light"] .meeting-support__tabs button.is-active {
+  border-color:#80b5fa;
+  background:linear-gradient(180deg,#f8fbff,#dceaff);
+  color:#071a34;
+  box-shadow:0 2px 6px rgba(36,91,166,.13);
+}
+

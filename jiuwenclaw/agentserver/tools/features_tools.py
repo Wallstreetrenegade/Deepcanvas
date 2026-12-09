@@ -69,55 +69,6 @@ FEATURE_CATALOG: dict[str, dict[str, Any]] = {
         "rpc_namespaces": ["pi.state.*"],
         "description": "Task cards, columns, subtasks, notes, and board status mirrored from the Kanban workspace.",
     },
-    "creative_studio": {
-        "label": "Creative Studio",
-        "status": "live_state",
-        "agent_access": "read_write",
-        "state_keys": ["creative_studio"],
-        "workspace_key": "creativeStudio",
-        "agent_tools": [
-            "features_creative_studio_summary", "features_state_get",
-            "features_creative_studio_set_template",
-            "features_creative_studio_update_brief",
-            "features_creative_studio_add_asset_request",
-            "features_creative_studio_update_asset_request",
-            "features_creative_studio_queue_export",
-            "features_creative_studio_update_export",
-        ],
-        "rpc_namespaces": ["pi.state.*"],
-        "description": "Creative Studio has editor-backed workspace state for brief management, asset requests, and export tracking.",
-    },
-    "social_station": {
-        "label": "Social Station",
-        "status": "live_backend",
-        "agent_access": "read_write",
-        "state_keys": ["social_station", "social_posts"],
-        "workspace_key": "socialStation",
-        "agent_tools": [
-            "features_social_overview", "features_state_get",
-            "features_social_create_post", "features_social_update_post", "features_social_delete_post",
-        ],
-        "rpc_namespaces": ["social.station.*", "social.larry.*", "pi.state.*"],
-        "description": "Multi-platform social publishing, account connections, composer, calendar, RSS, and Larry automation.",
-    },
-    "app_builder": {
-        "label": "App Builder",
-        "status": "live_backend",
-        "agent_access": "read_write",
-        "state_keys": ["app_builder", "app_builder_projects"],
-        "workspace_key": "appBuilder",
-        "agent_tools": [
-            "features_app_builder_summary", "features_state_get",
-            "features_app_builder_get_file", "features_app_builder_write_file",
-            "features_app_builder_delete_file", "features_app_builder_set_project_name",
-            "features_app_builder_export_workspace", "features_app_builder_run_command",
-            "features_app_builder_audit_project", "features_app_builder_start_dev_server",
-            "features_app_builder_stop_dev_server", "features_app_builder_screenshot_qa",
-            "features_app_builder_create_zip", "features_app_builder_create_plan",
-        ],
-        "rpc_namespaces": ["app.builder.*", "pi.state.*"],
-        "description": "AI website/app builder with virtual files, preview mode, builder chat, saved projects, disk export, command runner, dev server, screenshot QA, plans, and zip artifacts.",
-    },
     "crm": {
         "label": "CRM",
         "status": "live_state",
@@ -185,25 +136,9 @@ FEATURE_CATALOG: dict[str, dict[str, Any]] = {
         "rpc_namespaces": ["pi.state.*"],
         "description": "Project graph with nodes, edges, board title, drawing/file nodes, and workflow structure.",
     },
-    "social_larry": {
-        "label": "Larry Auto",
-        "status": "live_backend",
-        "agent_access": "read_write",
-        "state_keys": ["social_larry"],
-        "workspace_key": "socialStation:auto",
-        "agent_tools": [
-            "features_social_larry_summary", "features_state_get",
-            "features_social_larry_update_config", "features_social_larry_toggle_auto",
-        ],
-        "rpc_namespaces": ["social.larry.*", "social.station.*"],
-        "description": "Autonomous social marketing worker inside Social Station: app profile, plans, reports, chat, auto-posting, and hook analytics.",
-    },
 }
 
 FEATURE_ALIASES = {
-    "appbuilder": "app_builder",
-    "app-builder": "app_builder",
-    "builder": "app_builder",
     "documents": "storage",
     "file_storage": "storage",
     "files": "storage",
@@ -211,17 +146,10 @@ FEATURE_ALIASES = {
     "google-drive": "storage",
     "onedrive": "storage",
     "storage-files": "storage",
-    "creative": "creative_studio",
-    "creative-studio": "creative_studio",
-    "creativestudio": "creative_studio",
     "leadgen": "lead_gen",
     "lead-gen": "lead_gen",
-    "larry": "social_larry",
     "projectflow": "project_flow",
     "project-flow": "project_flow",
-    "social": "social_station",
-    "social-station": "social_station",
-    "socialstation": "social_station",
     "video": "video_meeting",
     "video-meeting": "video_meeting",
     "videomeeting": "video_meeting",
@@ -294,54 +222,6 @@ def _video_meeting_summary_payload() -> dict[str, Any]:
         "start_with_video_muted": bool(settings.get("startWithVideoMuted", True)),
         "updated_at": snapshot.get("updatedAt") or "",
     }
-
-
-def _creative_studio_state_for_write() -> dict[str, Any]:
-    snapshot = _as_dict(_load("creative_studio", default={}))
-    brief = _as_dict(snapshot.get("brief"))
-    snapshot["brief"] = {
-        "projectName": str(brief.get("projectName") or "Untitled creative project"),
-        "brand": str(brief.get("brand") or ""),
-        "objective": str(brief.get("objective") or ""),
-        "audience": str(brief.get("audience") or ""),
-        "deliverables": [str(item).strip() for item in _as_list(brief.get("deliverables")) if str(item).strip()] or ["Hero still", "Social cutdown", "Story variant"],
-        "voice": str(brief.get("voice") or ""),
-        "visualStyle": str(brief.get("visualStyle") or ""),
-    }
-    snapshot["assetRequests"] = [item for item in _as_list(snapshot.get("assetRequests")) if isinstance(item, dict)]
-    snapshot["exports"] = [item for item in _as_list(snapshot.get("exports")) if isinstance(item, dict)]
-    snapshot["selectedTemplate"] = str(snapshot.get("selectedTemplate") or "starter")
-    snapshot["updatedAt"] = str(snapshot.get("updatedAt") or _now_iso())
-    return snapshot
-
-
-def _creative_studio_summary_payload() -> dict[str, Any]:
-    snapshot = _creative_studio_state_for_write()
-    brief = _as_dict(snapshot.get("brief"))
-    asset_requests = _as_list(snapshot.get("assetRequests"))
-    exports = _as_list(snapshot.get("exports"))
-    status_counts = _status_counts(asset_requests)
-    export_counts = _status_counts(exports)
-    return {
-        "project_name": brief.get("projectName"),
-        "brand": brief.get("brand"),
-        "objective_present": bool(str(brief.get("objective") or "").strip()),
-        "audience_present": bool(str(brief.get("audience") or "").strip()),
-        "deliverable_count": len(_as_list(brief.get("deliverables"))),
-        "selected_template": snapshot.get("selectedTemplate"),
-        "asset_request_count": len(asset_requests),
-        "asset_status_counts": status_counts,
-        "export_count": len(exports),
-        "export_status_counts": export_counts,
-        "recent_assets": _sanitize(asset_requests[:10]),
-        "recent_exports": _sanitize(exports[:10]),
-    }
-
-
-def _save_creative_studio(snapshot: dict[str, Any]) -> dict[str, Any]:
-    snapshot["updatedAt"] = _now_iso()
-    pi_state.save_feature("creative_studio", snapshot)
-    return _creative_studio_summary_payload()
 
 
 def _lead_gen_state_for_write() -> dict[str, Any]:
@@ -443,8 +323,6 @@ def _settings_status() -> dict[str, Any]:
         "FEATURES_MODEL_NAME": _env_value("FEATURES_MODEL_NAME", "features_model"),
         "FEATURES_API_BASE": _env_value("FEATURES_API_BASE", "features_api_base"),
         "FEATURES_API_KEY": _env_value("FEATURES_API_KEY", "features_api_key"),
-        "UPLOAD_POST_API_KEY": _env_value("UPLOAD_POST_API_KEY"),
-        "UPLOAD_POST_DEFAULT_PROFILE": _env_value("UPLOAD_POST_DEFAULT_PROFILE"),
     }
     return {
         "features_model": {
@@ -452,10 +330,6 @@ def _settings_status() -> dict[str, Any]:
             "model": fields["FEATURES_MODEL_NAME"] or None,
             "api_base_configured": bool(fields["FEATURES_API_BASE"]),
             "api_key_configured": bool(fields["FEATURES_API_KEY"]),
-        },
-        "upload_post": {
-            "api_key_configured": bool(fields["UPLOAD_POST_API_KEY"]),
-            "default_profile": fields["UPLOAD_POST_DEFAULT_PROFILE"] or None,
         },
         "missing_required_for_feature_llm": [
             key
@@ -473,84 +347,6 @@ def _status_counts(items: Iterable[Any]) -> dict[str, int]:
         status = str(item.get("status") or "unknown")
         counts[status] = counts.get(status, 0) + 1
     return counts
-
-
-def _extract_social_posts() -> tuple[list[Any], dict[str, Any]]:
-    social_posts = _load("social_posts", default={})
-    social_station = _load("social_station", default={})
-    source = "social_posts"
-    if isinstance(social_posts, list):
-        posts = social_posts
-        wrapper: dict[str, Any] = {"posts": posts}
-    elif isinstance(social_posts, dict):
-        posts = _as_list(social_posts.get("posts"))
-        wrapper = dict(social_posts)
-    else:
-        posts = []
-        wrapper = {}
-    if not posts and isinstance(social_station, dict):
-        station_posts = _as_list(social_station.get("posts"))
-        if station_posts:
-            posts = station_posts
-            wrapper = dict(social_station)
-            source = "social_station"
-    wrapper["_source"] = source
-    return posts, wrapper
-
-
-def _social_summary() -> dict[str, Any]:
-    posts, wrapper = _extract_social_posts()
-    station = _as_dict(_load("social_station", default={}))
-    connections = _as_dict(wrapper.get("connections")) or _as_dict(station.get("connections"))
-    provider = _as_dict(wrapper.get("provider")) or _as_dict(station.get("provider"))
-    composer = _as_dict(wrapper.get("composer")) or _as_dict(station.get("composer"))
-    rss = _as_dict(wrapper.get("rss")) or _as_dict(station.get("rss"))
-    connected = [
-        {"platform": key, "enabled": bool(value.get("enabled")), "status": value.get("status") or "connected"}
-        for key, value in connections.items()
-        if isinstance(value, dict) and bool(value.get("connected"))
-    ]
-    all_connections = [
-        {"platform": key, "connected": bool(value.get("connected")), "enabled": bool(value.get("enabled")), "status": value.get("status")}
-        for key, value in connections.items()
-        if isinstance(value, dict)
-    ]
-    scheduled = [p for p in posts if isinstance(p, dict) and p.get("status") == "scheduled"]
-    drafts = [p for p in posts if isinstance(p, dict) and p.get("status") == "draft"]
-    published = [p for p in posts if isinstance(p, dict) and p.get("status") == "published"]
-    failed = [p for p in posts if isinstance(p, dict) and p.get("status") == "failed"]
-    return {
-        "source": wrapper.get("_source"),
-        "provider": {
-            "status": provider.get("status"),
-            "current_profile": provider.get("currentProfile") or provider.get("current_profile"),
-            "api_key_configured": bool(provider.get("apiKeyConfigured") or provider.get("apiKey")),
-        },
-        "connection_count": len(all_connections),
-        "connected_count": len(connected),
-        "connected_platforms": connected,
-        "connections": all_connections,
-        "posts": {
-            "total": len(posts),
-            "draft": len(drafts),
-            "scheduled": len(scheduled),
-            "published": len(published),
-            "failed": len(failed),
-            "status_counts": _status_counts(posts),
-            "recent": _sanitize(posts[:10]),
-        },
-        "composer": {
-            "active_platforms": _as_list(composer.get("activePlatforms")),
-            "caption_present": bool(str(composer.get("caption") or "").strip()),
-            "media_assets": _count(composer.get("mediaAssets")),
-            "schedule_mode": composer.get("scheduleMode"),
-        },
-        "rss": {
-            "feed_count": _count(rss.get("feeds")),
-            "preview_entries": _count(rss.get("previewEntries")),
-            "last_error": rss.get("lastError"),
-        },
-    }
 
 
 def _kanban_summary_payload() -> dict[str, Any]:
@@ -838,84 +634,6 @@ def _project_flow_make_edge(source: str, target: str, label: str = "") -> dict[s
     }
 
 
-def _app_builder_summary_payload() -> dict[str, Any]:
-    state = _as_dict(_load("app_builder", default={}))
-    projects = _load("app_builder_projects", default={})
-    files = _as_dict(state.get("files"))
-    chat = _as_list(state.get("chat"))
-    project_records = _as_dict(projects)
-    file_extensions: dict[str, int] = {}
-    for path in files:
-        ext = path.rsplit(".", 1)[-1].lower() if "." in path else "(none)"
-        file_extensions[ext] = file_extensions.get(ext, 0) + 1
-    return {
-        "project_name": state.get("projectName"),
-        "current_project_id": state.get("currentProjectId"),
-        "workspace_dir": state.get("workspaceDir"),
-        "active_file": state.get("activeFile"),
-        "preview_mode": state.get("previewMode"),
-        "busy": bool(state.get("busy")),
-        "llm_ready": bool(state.get("llmReady")),
-        "last_error": state.get("lastError"),
-        "last_command": _sanitize(state.get("lastCommand")),
-        "last_audit": _sanitize(state.get("lastAudit")),
-        "dev_server": _sanitize(state.get("devServer")),
-        "last_screenshot": _sanitize(state.get("lastScreenshot")),
-        "last_artifact": _sanitize(state.get("lastArtifact")),
-        "build_plan": _sanitize(state.get("buildPlan")),
-        "command_policy": _sanitize(state.get("commandPolicy")),
-        "file_count": len(files),
-        "file_extensions": file_extensions,
-        "files": sorted(files.keys())[:80],
-        "chat_messages": len(chat),
-        "saved_project_count": len(project_records),
-        "saved_projects": [
-            {
-                "id": project_id,
-                "name": record.get("name"),
-                "file_count": _count(record.get("files")),
-                "updated_at": record.get("updatedAt"),
-            }
-            for project_id, record in list(project_records.items())[:25]
-            if isinstance(record, dict)
-        ],
-    }
-
-
-def _app_builder_state_for_write() -> dict[str, Any]:
-    state = _as_dict(_load("app_builder", default={}))
-    if not isinstance(state.get("files"), dict):
-        state["files"] = {}
-    state.setdefault("activeFile", "")
-    state.setdefault("previewMode", "code")
-    state.setdefault("chat", [])
-    state.setdefault("busy", False)
-    state.setdefault("lastError", None)
-    state.setdefault("llmReady", True)
-    state.setdefault("currentProjectId", None)
-    state.setdefault("projectName", "Untitled project")
-    state.setdefault("updatedAt", _now_iso())
-    return state
-
-
-_APP_BUILDER_PATH_RE = re.compile(r"^[A-Za-z0-9_.\-/]+$")
-
-
-def _app_builder_safe_path(path: str) -> str | None:
-    cleaned = (path or "").strip().lstrip("/")
-    if not cleaned or len(cleaned) > 256:
-        return None
-    if ".." in cleaned.split("/") or not _APP_BUILDER_PATH_RE.match(cleaned):
-        return None
-    return cleaned
-
-
-def _save_app_builder(state: dict[str, Any]) -> dict[str, Any]:
-    state["updatedAt"] = _now_iso()
-    pi_state.save_feature("app_builder", state)
-    return _app_builder_summary_payload()
-
-
 def _storage_summary_payload() -> dict[str, Any]:
     state = _as_dict(_load("storage", default={}))
     files = _as_list(state.get("files"))
@@ -1028,53 +746,6 @@ def _save_video_meeting(snapshot: dict[str, Any]) -> dict[str, Any]:
     return _video_meeting_summary_payload()
 
 
-def _larry_summary_payload() -> dict[str, Any]:
-    state = _as_dict(_load("social_larry", default={}))
-    cfg = _as_dict(state.get("config"))
-    app = _as_dict(cfg.get("app"))
-    posting = _as_dict(cfg.get("posting"))
-    image_gen = _as_dict(cfg.get("imageGen"))
-    plans = _as_list(state.get("plans"))
-    reports = _as_list(state.get("reports"))
-    hook_perf = _as_list(state.get("hookPerformance"))
-    latest_report = reports[0] if reports and isinstance(reports[0], dict) else {}
-    return {
-        "onboarding_complete": bool(state.get("onboardingComplete")),
-        "auto_enabled": bool(state.get("autoEnabled")),
-        "busy": bool(state.get("busy")),
-        "llm_ready": bool(state.get("llmReady")),
-        "upload_post_ready": bool(state.get("uploadPostReady")),
-        "current_profile": state.get("currentProfile"),
-        "last_error": state.get("lastError"),
-        "app": {
-            "name": app.get("name"),
-            "category": app.get("category"),
-            "description_present": bool(str(app.get("description") or "").strip()),
-            "audience_present": bool(str(app.get("audience") or "").strip()),
-        },
-        "posting": {
-            "schedule": posting.get("schedule") or [],
-            "timezone": posting.get("timezone"),
-            "cross_post": posting.get("crossPost") or [],
-        },
-        "image_generation": {
-            "provider": image_gen.get("provider"),
-            "model": image_gen.get("model"),
-            "api_key_configured": bool(image_gen.get("apiKey")),
-        },
-        "plans": {
-            "count": len(plans),
-            "status_counts": _status_counts(plans),
-            "recent": _sanitize(plans[-10:]),
-        },
-        "reports": {
-            "count": len(reports),
-            "latest": _sanitize(latest_report),
-        },
-        "hook_performance_count": len(hook_perf),
-    }
-
-
 def _feature_presence() -> dict[str, Any]:
     persisted = set(pi_state.list_features())
     presence: dict[str, Any] = {}
@@ -1110,7 +781,7 @@ async def features_catalog() -> str:
         "state_dir": pi_state.base_dir_str(),
         "architecture": {
             "main_agent_role": "front door/orchestrator",
-            "feature_workers": ["app.builder.*", "social.station.*", "social.larry.*"],
+            "feature_workers": [],
             "state_mirror": "frontend stores call pi.state.sync; tools read JSON snapshots from the PI state directory",
             "secret_policy": "tool outputs redact keys/tokens/secrets and omit large media/data URLs",
         },
@@ -1121,7 +792,7 @@ async def features_catalog() -> str:
     name="features_settings_status",
     description=(
         "Check feature-agent settings without revealing secrets: FEATURES_PROVIDER, "
-        "FEATURES_MODEL_NAME, FEATURES_API_BASE, FEATURES_API_KEY, and Upload-Post readiness."
+        "FEATURES_MODEL_NAME, FEATURES_API_BASE, and FEATURES_API_KEY."
     ),
 )
 async def features_settings_status() -> str:
@@ -1132,8 +803,8 @@ async def features_settings_status() -> str:
     name="features_state_get",
     description=(
         "Get a secret-safe live state snapshot for one feature. Feature names/aliases: "
-        "storage/files/documents, kanban, crm, project_flow, social_station, social_larry/larry, app_builder, "
-        "creative_studio, lead_gen, video_meeting. Returns summary plus capped sanitized raw state if present."
+        "storage/files/documents, kanban, crm, project_flow, lead_gen, and video_meeting. "
+        "Returns summary plus capped sanitized raw state if present."
     ),
 )
 async def features_state_get(feature: str) -> str:
@@ -1153,12 +824,6 @@ async def features_state_get(feature: str) -> str:
         summary = _crm_summary_payload()
     elif key == "project_flow":
         summary = _project_flow_summary_payload()
-    elif key == "social_station":
-        summary = _social_summary()
-    elif key == "social_larry":
-        summary = _larry_summary_payload()
-    elif key == "app_builder":
-        summary = _app_builder_summary_payload()
     elif key == "video_meeting":
         summary = _video_meeting_summary_payload()
     else:
@@ -1644,190 +1309,6 @@ async def features_project_flow_delete_edge(edge_id: str) -> str:
 
 
 @tool(
-    name="features_creative_studio_summary",
-    description="Summarize Creative Studio state: brief readiness, asset requests, export queue, and template selection.",
-)
-async def features_creative_studio_summary() -> str:
-    return _json_ok(_creative_studio_summary_payload())
-
-
-@tool(
-    name="features_creative_studio_set_template",
-    description="Set the Creative Studio selected template for the workspace.",
-)
-async def features_creative_studio_set_template(template: str) -> str:
-    clean_template = (template or "").strip()
-    if not clean_template:
-        return _json_err("template is required")
-    snapshot = _creative_studio_state_for_write()
-    snapshot["selectedTemplate"] = clean_template[:120]
-    summary = _save_creative_studio(snapshot)
-    return _json_ok({"selected_template": snapshot["selectedTemplate"], "summary": summary})
-
-
-@tool(
-    name="features_creative_studio_update_brief",
-    description="Update Creative Studio brief fields such as project_name, brand, objective, audience, voice, visual_style, and deliverables.",
-)
-async def features_creative_studio_update_brief(
-    project_name: str = "",
-    brand: str = "",
-    objective: str = "",
-    audience: str = "",
-    voice: str = "",
-    visual_style: str = "",
-    deliverables: list[str] | None = None,
-) -> str:
-    snapshot = _creative_studio_state_for_write()
-    brief = _as_dict(snapshot.get("brief"))
-    if project_name.strip():
-        brief["projectName"] = project_name.strip()[:180]
-    if brand.strip():
-        brief["brand"] = brand.strip()[:180]
-    if objective.strip():
-        brief["objective"] = objective.strip()[:2000]
-    if audience.strip():
-        brief["audience"] = audience.strip()[:1000]
-    if voice.strip():
-        brief["voice"] = voice.strip()[:240]
-    if visual_style.strip():
-        brief["visualStyle"] = visual_style.strip()[:240]
-    if deliverables is not None:
-        brief["deliverables"] = [str(item).strip()[:120] for item in deliverables if str(item).strip()]
-    snapshot["brief"] = brief
-    summary = _save_creative_studio(snapshot)
-    return _json_ok({"brief": _sanitize(brief), "summary": summary})
-
-
-@tool(
-    name="features_creative_studio_add_asset_request",
-    description="Create a Creative Studio asset request with title, kind, prompt, optional notes, and optional status.",
-)
-async def features_creative_studio_add_asset_request(
-    title: str,
-    kind: str = "image",
-    prompt: str = "",
-    notes: str = "",
-    status: str = "draft",
-) -> str:
-    clean_title = (title or "").strip()
-    if not clean_title:
-        return _json_err("title is required")
-    snapshot = _creative_studio_state_for_write()
-    asset = {
-        "id": _make_id("asset"),
-        "title": clean_title[:180],
-        "kind": (kind or "image").strip()[:80] or "image",
-        "prompt": (prompt or "").strip(),
-        "notes": (notes or "").strip(),
-        "status": (status or "draft").strip()[:40] or "draft",
-        "updatedAt": _now_iso(),
-    }
-    snapshot["assetRequests"] = [asset, *_as_list(snapshot.get("assetRequests"))]
-    summary = _save_creative_studio(snapshot)
-    return _json_ok({"asset_request": _sanitize(asset), "summary": summary})
-
-
-@tool(
-    name="features_creative_studio_update_asset_request",
-    description="Update a Creative Studio asset request by asset_id.",
-)
-async def features_creative_studio_update_asset_request(
-    asset_id: str,
-    title: str = "",
-    prompt: str = "",
-    notes: str = "",
-    status: str = "",
-) -> str:
-    clean_id = (asset_id or "").strip()
-    if not clean_id:
-        return _json_err("asset_id is required")
-    snapshot = _creative_studio_state_for_write()
-    updated = None
-    for asset in _as_list(snapshot.get("assetRequests")):
-        if not isinstance(asset, dict) or str(asset.get("id")) != clean_id:
-            continue
-        if title.strip():
-            asset["title"] = title.strip()[:180]
-        if prompt.strip():
-            asset["prompt"] = prompt.strip()
-        if notes.strip():
-            asset["notes"] = notes.strip()
-        if status.strip():
-            asset["status"] = status.strip()[:40]
-        asset["updatedAt"] = _now_iso()
-        updated = asset
-        break
-    if updated is None:
-        return _json_err("asset request not found", asset_id=clean_id)
-    summary = _save_creative_studio(snapshot)
-    return _json_ok({"asset_request": _sanitize(updated), "summary": summary})
-
-
-@tool(
-    name="features_creative_studio_queue_export",
-    description="Queue a Creative Studio export with name, format, destination, and optional status.",
-)
-async def features_creative_studio_queue_export(
-    name: str,
-    format: str = "mp4",
-    destination: str = "download",
-    status: str = "queued",
-) -> str:
-    clean_name = (name or "").strip()
-    if not clean_name:
-        return _json_err("name is required")
-    snapshot = _creative_studio_state_for_write()
-    record = {
-        "id": _make_id("export"),
-        "name": clean_name[:180],
-        "format": (format or "mp4").strip()[:40] or "mp4",
-        "destination": (destination or "download").strip()[:180] or "download",
-        "status": (status or "queued").strip()[:40] or "queued",
-        "updatedAt": _now_iso(),
-    }
-    snapshot["exports"] = [record, *_as_list(snapshot.get("exports"))]
-    summary = _save_creative_studio(snapshot)
-    return _json_ok({"export": _sanitize(record), "summary": summary})
-
-
-@tool(
-    name="features_creative_studio_update_export",
-    description="Update a Creative Studio export record by export_id.",
-)
-async def features_creative_studio_update_export(
-    export_id: str,
-    name: str = "",
-    format: str = "",
-    destination: str = "",
-    status: str = "",
-) -> str:
-    clean_id = (export_id or "").strip()
-    if not clean_id:
-        return _json_err("export_id is required")
-    snapshot = _creative_studio_state_for_write()
-    updated = None
-    for record in _as_list(snapshot.get("exports")):
-        if not isinstance(record, dict) or str(record.get("id")) != clean_id:
-            continue
-        if name.strip():
-            record["name"] = name.strip()[:180]
-        if format.strip():
-            record["format"] = format.strip()[:40]
-        if destination.strip():
-            record["destination"] = destination.strip()[:180]
-        if status.strip():
-            record["status"] = status.strip()[:40]
-        record["updatedAt"] = _now_iso()
-        updated = record
-        break
-    if updated is None:
-        return _json_err("export not found", export_id=clean_id)
-    summary = _save_creative_studio(snapshot)
-    return _json_ok({"export": _sanitize(updated), "summary": summary})
-
-
-@tool(
     name="features_lead_gen_summary",
     description="Summarize Lead Gen state: prospect counts, campaign counts, high-intent leads, and recent activity.",
 )
@@ -2110,430 +1591,6 @@ async def features_lead_gen_delete_campaign(campaign_id: str) -> str:
 
 
 @tool(
-    name="features_social_create_post",
-    description="Create a Social Station post draft. Supports caption, title, platforms, scheduled_for, and status.",
-)
-async def features_social_create_post(
-    caption: str,
-    title: str = "",
-    platforms: list[str] | None = None,
-    scheduled_for: str = "",
-    status: str = "draft",
-) -> str:
-    from jiuwenclaw.pi_agent import social_station as ss
-
-    clean_caption = (caption or "").strip()
-    if not clean_caption and not title.strip():
-        return _json_err("caption or title is required")
-    state = ss._load_state()  # noqa: SLF001
-    post = {
-        "id": uuid.uuid4().hex,
-        "status": status.strip()[:40] or "draft",
-        "platforms": [ss._platform_key_from_any(item) for item in (platforms or []) if ss._platform_key_from_any(item)],  # noqa: SLF001
-        "caption": clean_caption,
-        "title": title.strip()[:180],
-        "firstComment": "",
-        "scheduledFor": scheduled_for.strip() or None,
-        "publishedAt": None,
-        "mediaAssets": [],
-        "platformMeta": {},
-        "platformResults": {},
-        "createdAt": _now_iso(),
-        "updatedAt": _now_iso(),
-    }
-    state["posts"].insert(0, post)
-    ss._save_state(state)  # noqa: SLF001
-    return _json_ok({"post": _sanitize(post), "summary": _social_summary()})
-
-
-@tool(
-    name="features_social_update_post",
-    description="Update a Social Station post by post_id. Supported fields: caption, title, scheduled_for, status, platforms.",
-)
-async def features_social_update_post(
-    post_id: str,
-    caption: str = "",
-    title: str = "",
-    scheduled_for: str = "",
-    status: str = "",
-    platforms: list[str] | None = None,
-) -> str:
-    from jiuwenclaw.pi_agent import social_station as ss
-
-    clean_id = (post_id or "").strip()
-    if not clean_id:
-        return _json_err("post_id is required")
-    state = ss._load_state()  # noqa: SLF001
-    updated = None
-    for post in state.get("posts", []):
-        if str(post.get("id")) != clean_id:
-            continue
-        if caption.strip():
-            post["caption"] = caption.strip()
-        if title.strip():
-            post["title"] = title.strip()[:180]
-        if scheduled_for.strip():
-            post["scheduledFor"] = scheduled_for.strip()
-        if status.strip():
-            post["status"] = status.strip()[:40]
-        if platforms is not None:
-            post["platforms"] = [ss._platform_key_from_any(item) for item in platforms if ss._platform_key_from_any(item)]  # noqa: SLF001
-        post["updatedAt"] = _now_iso()
-        updated = post
-        break
-    if updated is None:
-        return _json_err("post not found", post_id=clean_id)
-    ss._save_state(state)  # noqa: SLF001
-    return _json_ok({"post": _sanitize(updated), "summary": _social_summary()})
-
-
-@tool(
-    name="features_social_delete_post",
-    description="Delete a Social Station post draft or record by post_id.",
-)
-async def features_social_delete_post(post_id: str) -> str:
-    from jiuwenclaw.pi_agent import social_station as ss
-
-    clean_id = (post_id or "").strip()
-    if not clean_id:
-        return _json_err("post_id is required")
-    state = ss._load_state()  # noqa: SLF001
-    before = len(state.get("posts", []))
-    state["posts"] = [post for post in state.get("posts", []) if str(post.get("id")) != clean_id]
-    if len(state["posts"]) == before:
-        return _json_err("post not found", post_id=clean_id)
-    ss._save_state(state)  # noqa: SLF001
-    return _json_ok({"deleted": clean_id, "summary": _social_summary()})
-
-
-@tool(
-    name="features_social_overview",
-    description=(
-        "Summarize Social Station live state: connected platforms, Upload-Post "
-        "provider readiness, composer, drafts, scheduled/published posts, RSS, "
-        "and recent post records."
-    ),
-)
-async def features_social_overview() -> str:
-    return _json_ok(_social_summary())
-
-
-@tool(
-    name="features_social_larry_summary",
-    description=(
-        "Summarize Larry, the autonomous social marketing worker inside Social "
-        "Station: onboarding, model readiness, posting schedule, plans, reports, "
-        "hook performance, auto mode, and publishing readiness."
-    ),
-)
-async def features_social_larry_summary() -> str:
-    return _json_ok(_larry_summary_payload())
-
-
-@tool(
-    name="features_social_larry_update_config",
-    description="Update Larry app/profile or posting config fields such as app_name, description, audience, category, schedule, timezone, and cross_post.",
-)
-async def features_social_larry_update_config(
-    app_name: str = "",
-    description: str = "",
-    audience: str = "",
-    category: str = "",
-    schedule: list[str] | None = None,
-    timezone_name: str = "",
-    cross_post: list[str] | None = None,
-) -> str:
-    from jiuwenclaw.pi_agent import social_larry as sl
-
-    state = sl._load_state()  # noqa: SLF001
-    cfg = state.get("config") or {}
-    app = _as_dict(cfg.get("app"))
-    posting = _as_dict(cfg.get("posting"))
-    if app_name.strip():
-        app["name"] = app_name.strip()[:180]
-    if description.strip():
-        app["description"] = description.strip()[:2000]
-    if audience.strip():
-        app["audience"] = audience.strip()[:500]
-    if category.strip():
-        app["category"] = category.strip()[:80]
-    if schedule is not None:
-        posting["schedule"] = sl._valid_schedule_slots(schedule) or posting.get("schedule") or ["07:30", "16:30", "21:00"]  # noqa: SLF001
-    if timezone_name.strip():
-        posting["timezone"] = timezone_name.strip()[:120]
-    if cross_post is not None:
-        posting["crossPost"] = sl._target_platforms(cfg, cross_post)  # noqa: SLF001
-    cfg["app"] = app
-    cfg["posting"] = posting
-    state["config"] = cfg
-    if app.get("name") and app.get("description"):
-        state["onboardingComplete"] = True
-    sl._save_state(state)  # noqa: SLF001
-    return _json_ok({"summary": _larry_summary_payload(), "config": _sanitize(cfg)})
-
-
-@tool(
-    name="features_social_larry_toggle_auto",
-    description="Enable or disable Larry autonomous posting mode.",
-)
-async def features_social_larry_toggle_auto(enabled: bool) -> str:
-    from jiuwenclaw.pi_agent import social_larry as sl
-
-    state = sl._load_state()  # noqa: SLF001
-    if enabled:
-        issues = sl._autonomy_readiness_issues(state)  # noqa: SLF001
-        if issues:
-            state["autoEnabled"] = False
-            state["lastError"] = "Autonomous mode is not ready: " + " ".join(issues)
-            sl._save_state(state)  # noqa: SLF001
-            return _json_err("autonomous mode is not ready", issues=issues, summary=_larry_summary_payload())
-    state["autoEnabled"] = bool(enabled)
-    state["lastError"] = None
-    sl._save_state(state)  # noqa: SLF001
-    return _json_ok({"auto_enabled": state["autoEnabled"], "summary": _larry_summary_payload()})
-
-
-@tool(
-    name="features_app_builder_summary",
-    description=(
-        "Summarize App Builder live state: project name, active file, virtual "
-        "files, chat, preview mode, LLM readiness, errors, and saved projects."
-    ),
-)
-async def features_app_builder_summary() -> str:
-    return _json_ok(_app_builder_summary_payload())
-
-
-@tool(
-    name="features_app_builder_get_file",
-    description=(
-        "Read one App Builder virtual project file by path. Use before editing "
-        "or when the user asks what the App Builder generated."
-    ),
-)
-async def features_app_builder_get_file(path: str) -> str:
-    safe = _app_builder_safe_path(path)
-    if safe is None:
-        return _json_err("invalid path")
-    state = _app_builder_state_for_write()
-    files = _as_dict(state.get("files"))
-    if safe not in files:
-        return _json_err("file not found", path=safe)
-    content = str(files.get(safe) or "")
-    return _json_ok({
-        "path": safe,
-        "content": content if len(content) <= 20000 else content[:20000] + "\n/* ...truncated... */",
-        "truncated": len(content) > 20000,
-    })
-
-
-@tool(
-    name="features_app_builder_write_file",
-    description=(
-        "Write or replace a complete file in the App Builder virtual project. "
-        "Use for direct user-requested edits. Path is relative, e.g. index.html, styles.css, app.js."
-    ),
-)
-async def features_app_builder_write_file(path: str, content: str) -> str:
-    safe = _app_builder_safe_path(path)
-    if safe is None:
-        return _json_err("invalid path")
-    if not isinstance(content, str):
-        return _json_err("content must be a string")
-    state = _app_builder_state_for_write()
-    files = _as_dict(state.get("files"))
-    files[safe] = content
-    state["files"] = files
-    state["activeFile"] = safe
-    state["previewMode"] = "code"
-    summary = _save_app_builder(state)
-    return _json_ok({"path": safe, "bytes": len(content.encode("utf-8")), "summary": summary})
-
-
-@tool(
-    name="features_app_builder_delete_file",
-    description="Delete a file from the App Builder virtual project by path.",
-)
-async def features_app_builder_delete_file(path: str) -> str:
-    safe = _app_builder_safe_path(path)
-    if safe is None:
-        return _json_err("invalid path")
-    state = _app_builder_state_for_write()
-    files = _as_dict(state.get("files"))
-    if safe not in files:
-        return _json_err("file not found", path=safe)
-    del files[safe]
-    state["files"] = files
-    if state.get("activeFile") == safe:
-        state["activeFile"] = next(iter(files.keys()), "")
-    summary = _save_app_builder(state)
-    return _json_ok({"deleted": safe, "summary": summary})
-
-
-@tool(
-    name="features_app_builder_set_project_name",
-    description="Rename the current App Builder project/workspace.",
-)
-async def features_app_builder_set_project_name(name: str) -> str:
-    clean = (name or "").strip()
-    if not clean:
-        return _json_err("name is required")
-    state = _app_builder_state_for_write()
-    state["projectName"] = clean[:120]
-    summary = _save_app_builder(state)
-    return _json_ok({"project_name": state["projectName"], "summary": summary})
-
-
-@tool(
-    name="features_app_builder_export_workspace",
-    description=(
-        "Export the current App Builder virtual files to the user's disk workspace. "
-        "Use before running builds, tests, or package commands."
-    ),
-)
-async def features_app_builder_export_workspace(clean: bool = True) -> str:
-    try:
-        from jiuwenclaw.pi_agent import app_builder as ab
-
-        state = ab._load_state()  # noqa: SLF001
-        result = ab._sync_files_to_workspace(state, clean=bool(clean))  # noqa: SLF001
-        ab._save_state(state)  # noqa: SLF001
-        return _json_ok({"workspace": _sanitize(result), "summary": _app_builder_summary_payload()})
-    except Exception as exc:  # noqa: BLE001
-        return _json_err(str(exc))
-
-
-@tool(
-    name="features_app_builder_run_command",
-    description=(
-        "Run an allowed project-local command in the App Builder disk workspace, "
-        "after exporting virtual files. Allowed executables include node, npm, npx, pnpm, yarn, python, and pip."
-    ),
-)
-async def features_app_builder_run_command(command: str, timeout_sec: int = 120) -> str:
-    if not (command or "").strip():
-        return _json_err("command is required")
-    try:
-        from jiuwenclaw.pi_agent import app_builder as ab
-
-        state = ab._load_state()  # noqa: SLF001
-        ab._sync_files_to_workspace(state, clean=False)  # noqa: SLF001
-        result = await ab._run_workspace_command(state, command, timeout_sec)  # noqa: SLF001
-        state["lastCommand"] = result
-        state["lastError"] = None if result.get("exitCode") == 0 and not result.get("timedOut") else (
-            "Command timed out" if result.get("timedOut") else f"Command failed with exit code {result.get('exitCode')}"
-        )
-        ab._save_state(state)  # noqa: SLF001
-        return _json_ok({"command": _sanitize(result), "summary": _app_builder_summary_payload()})
-    except Exception as exc:  # noqa: BLE001
-        return _json_err(str(exc))
-
-
-@tool(
-    name="features_app_builder_audit_project",
-    description="Run the App Builder production-quality audit against the current virtual project.",
-)
-async def features_app_builder_audit_project() -> str:
-    try:
-        from jiuwenclaw.pi_agent import app_builder as ab
-
-        state = ab._load_state()  # noqa: SLF001
-        issues = ab._quality_report(state.get("files") or {})  # noqa: SLF001
-        audit = {
-            "passed": not issues,
-            "issues": issues,
-            "checkedAt": _now_iso(),
-            "fileCount": len(state.get("files") or {}),
-        }
-        state["lastAudit"] = audit
-        ab._save_state(state)  # noqa: SLF001
-        return _json_ok({"audit": audit, "summary": _app_builder_summary_payload()})
-    except Exception as exc:  # noqa: BLE001
-        return _json_err(str(exc))
-
-
-@tool(
-    name="features_app_builder_start_dev_server",
-    description="Start a long-running local dev server for the current App Builder workspace and return its preview URL/log tail.",
-)
-async def features_app_builder_start_dev_server(command: str = "npm run dev -- --host 127.0.0.1 --port 5173", port: int = 5173) -> str:
-    try:
-        from jiuwenclaw.pi_agent import app_builder as ab
-
-        state = ab._load_state()  # noqa: SLF001
-        server = ab._start_dev_server(state, command, int(port or 0) or None)  # noqa: SLF001
-        ab._save_state(state)  # noqa: SLF001
-        return _json_ok({"devServer": _sanitize(server), "summary": _app_builder_summary_payload()})
-    except Exception as exc:  # noqa: BLE001
-        return _json_err(str(exc))
-
-
-@tool(
-    name="features_app_builder_stop_dev_server",
-    description="Stop the current App Builder dev server if one is running.",
-)
-async def features_app_builder_stop_dev_server() -> str:
-    try:
-        from jiuwenclaw.pi_agent import app_builder as ab
-
-        state = ab._load_state()  # noqa: SLF001
-        server = ab._stop_dev_server(state)  # noqa: SLF001
-        ab._save_state(state)  # noqa: SLF001
-        return _json_ok({"devServer": _sanitize(server), "summary": _app_builder_summary_payload()})
-    except Exception as exc:  # noqa: BLE001
-        return _json_err(str(exc))
-
-
-@tool(
-    name="features_app_builder_screenshot_qa",
-    description="Run Playwright screenshot QA for the App Builder project using the dev server URL or index.html fallback.",
-)
-async def features_app_builder_screenshot_qa(url: str = "") -> str:
-    try:
-        from jiuwenclaw.pi_agent import app_builder as ab
-
-        state = ab._load_state()  # noqa: SLF001
-        result = await ab._run_screenshot_qa(state, url or None)  # noqa: SLF001
-        ab._save_state(state)  # noqa: SLF001
-        return _json_ok({"screenshot": _sanitize(result), "summary": _app_builder_summary_payload()})
-    except Exception as exc:  # noqa: BLE001
-        return _json_err(str(exc))
-
-
-@tool(
-    name="features_app_builder_create_zip",
-    description="Create a zip artifact from the current App Builder workspace, excluding node_modules and internal metadata.",
-)
-async def features_app_builder_create_zip() -> str:
-    try:
-        from jiuwenclaw.pi_agent import app_builder as ab
-
-        state = ab._load_state()  # noqa: SLF001
-        artifact = ab._create_zip_artifact(state)  # noqa: SLF001
-        ab._save_state(state)  # noqa: SLF001
-        return _json_ok({"artifact": _sanitize(artifact), "summary": _app_builder_summary_payload()})
-    except Exception as exc:  # noqa: BLE001
-        return _json_err(str(exc))
-
-
-@tool(
-    name="features_app_builder_create_plan",
-    description="Create and save a structured App Builder plan for a requested site/app build before implementing it.",
-)
-async def features_app_builder_create_plan(prompt: str) -> str:
-    try:
-        from jiuwenclaw.pi_agent import app_builder as ab
-
-        state = ab._load_state()  # noqa: SLF001
-        plan = ab._create_build_plan(prompt, state)  # noqa: SLF001
-        state["buildPlan"] = plan
-        ab._save_state(state)  # noqa: SLF001
-        return _json_ok({"plan": _sanitize(plan), "summary": _app_builder_summary_payload()})
-    except Exception as exc:  # noqa: BLE001
-        return _json_err(str(exc))
-
-
-@tool(
     name="features_storage_create_folder",
     description="Create a folder in Storage. Optional parent_id defaults to root.",
 )
@@ -2758,8 +1815,6 @@ async def features_video_meeting_close_meeting() -> str:
     ),
 )
 async def features_overview() -> str:
-    social_summary = _social_summary()
-    larry_summary = _larry_summary_payload()
     return _json_ok({
         "catalog": _feature_presence(),
         "settings": _settings_status(),
@@ -2771,17 +1826,6 @@ async def features_overview() -> str:
             for key, value in _project_flow_summary_payload().items()
             if key not in {"nodes", "edges"}
         },
-        "social_station": {
-            key: value
-            for key, value in social_summary.items()
-            if key not in {"posts", "connections"}
-        },
-        "social_larry": {
-            key: value
-            for key, value in larry_summary.items()
-            if key not in {"plans", "reports"}
-        },
-        "app_builder": _app_builder_summary_payload(),
     })
 
 
@@ -2813,13 +1857,6 @@ FEATURE_TOOLS = [
     features_project_flow_delete_node,
     features_project_flow_connect_nodes,
     features_project_flow_delete_edge,
-    features_creative_studio_summary,
-    features_creative_studio_set_template,
-    features_creative_studio_update_brief,
-    features_creative_studio_add_asset_request,
-    features_creative_studio_update_asset_request,
-    features_creative_studio_queue_export,
-    features_creative_studio_update_export,
     features_lead_gen_summary,
     features_lead_gen_list_prospects,
     features_lead_gen_create_prospect,
@@ -2830,26 +1867,6 @@ FEATURE_TOOLS = [
     features_lead_gen_attach_prospect_to_campaign,
     features_lead_gen_detach_prospect_from_campaign,
     features_lead_gen_delete_campaign,
-    features_social_create_post,
-    features_social_update_post,
-    features_social_delete_post,
-    features_social_overview,
-    features_social_larry_summary,
-    features_social_larry_update_config,
-    features_social_larry_toggle_auto,
-    features_app_builder_summary,
-    features_app_builder_get_file,
-    features_app_builder_write_file,
-    features_app_builder_delete_file,
-    features_app_builder_set_project_name,
-    features_app_builder_export_workspace,
-    features_app_builder_run_command,
-    features_app_builder_audit_project,
-    features_app_builder_start_dev_server,
-    features_app_builder_stop_dev_server,
-    features_app_builder_screenshot_qa,
-    features_app_builder_create_zip,
-    features_app_builder_create_plan,
     features_video_meeting_update_settings,
     features_video_meeting_start_meeting,
     features_video_meeting_close_meeting,

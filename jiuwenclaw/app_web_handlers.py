@@ -169,21 +169,6 @@ _CONFIG_SET_ENV_MAP = {
     "vision_model": "VISION_MODEL_NAME",
     "vision_provider": "VISION_PROVIDER",
     # 其他
-    "email_engine": "EMAIL_ENGINE",
-    "email_from_address": "EMAIL_FROM_ADDRESS",
-    "email_reply_to": "EMAIL_REPLY_TO",
-    "email_api_base": "EMAIL_API_BASE",
-    "email_api_key": "EMAIL_API_KEY",
-    "email_domain": "EMAIL_DOMAIN",
-    "plunk_project_id": "PLUNK_PROJECT_ID",
-    "plunk_secret_key": "PLUNK_SECRET_KEY",
-    "email_address": "EMAIL_ADDRESS",
-    "email_token": "EMAIL_TOKEN",
-    "smtp_host": "SMTP_HOST",
-    "smtp_port": "SMTP_PORT",
-    "smtp_username": "SMTP_USERNAME",
-    "smtp_password": "SMTP_PASSWORD",
-    "smtp_use_tls": "SMTP_USE_TLS",
     "embed_api_key": "EMBED_API_KEY",
     "embed_api_base": "EMBED_API_BASE",
     "embed_model": "EMBED_MODEL",
@@ -418,6 +403,14 @@ def _register_web_handlers(bind: WebHandlersBindParams) -> None:
             payload.setdefault("memory_forbidden_description", "")
             payload.setdefault("free_search_ddg_enabled", "true")
             payload.setdefault("free_search_bing_enabled", "true")
+        # The main workspace reads config.get during startup. Non-admin users
+        # only need non-secret display/runtime values; never return credentials
+        # from the shared process configuration to them.
+        if not auth.is_admin():
+            for key in tuple(payload):
+                lowered = key.lower()
+                if any(marker in lowered for marker in ("api_key", "token", "password", "secret")):
+                    payload[key] = ""
         await channel.send_response(ws, req_id, ok=True, payload=payload)
 
     def _persist_env_updates(updates: dict[str, str]) -> None:
@@ -926,6 +919,85 @@ def _register_web_handlers(bind: WebHandlersBindParams) -> None:
         except auth.AuthError as exc:
             await channel.send_response(ws, req_id, ok=False, error=str(exc), code=exc.code)
 
+    def _public_agent_model_config() -> dict[str, Any]:
+        config = auth.get_agent_model_config()
+        api_key = str(config.get("api_key") or "")
+        configured = all(str(config.get(key) or "").strip() for key in ("model_provider", "model", "api_base", "api_key"))
+        return {
+            "configured": configured,
+            "provider": str(config.get("model_provider") or ""),
+            "model": str(config.get("model") or ""),
+            "apiBase": str(config.get("api_base") or ""),
+            "managedDefault": bool(config.get("managed_default")),
+            "keyHint": f"••••{api_key[-4:]}" if api_key else "",
+        }
+
+    async def _agent_model_get(ws, req_id, params, session_id):
+        await channel.send_response(ws, req_id, ok=True, payload=_public_agent_model_config())
+
+    async def _agent_model_set(ws, req_id, params, session_id):
+        values = params if isinstance(params, dict) else {}
+        provider = str(values.get("provider") or "").strip().lower()
+        model = str(values.get("model") or "").strip()
+        api_base = str(values.get("apiBase") or "").strip().rstrip("/")
+        api_key = str(values.get("apiKey") or "").strip()
+        if provider not in {"openai", "openai-compatible"}:
+            await channel.send_response(ws, req_id, ok=False, error="Unsupported model provider", code="BAD_REQUEST")
+            return
+        allow_private_models = os.getenv("DEEPCANVAS_ALLOW_PRIVATE_MODEL_HOSTS", "false").lower() == "true"
+        valid_base = api_base.startswith("https://") or (
+            allow_private_models and api_base.startswith(("http://localhost", "http://127.0.0.1"))
+        )
+        if not model or not api_key or not valid_base:
+            await channel.send_response(ws, req_id, ok=False, error="Model, API key, and a secure API base are required", code="BAD_REQUEST")
+            return
+        auth.update_agent_model_config({"model_provider": provider, "model": model, "api_base": api_base, "api_key": api_key})
+        await channel.send_response(ws, req_id, ok=True, payload=_public_agent_model_config())
+
+    async def _agent_model_delete(ws, req_id, params, session_id):
+        auth.update_agent_model_config({"model_provider": "", "model": "", "api_base": "", "api_key": ""})
+        await channel.send_response(ws, req_id, ok=True, payload={"ok": True})
+
+    async def _agent_completion(messages: list[dict[str, str]], max_tokens: int = 1200) -> tuple[str, dict[str, Any]]:
+        from openai import AsyncOpenAI
+
+        config = auth.get_agent_model_config()
+        provider = str(config.get("model_provider") or "").strip().lower()
+        model = str(config.get("model") or "").strip()
+        api_base = str(config.get("api_base") or "").strip().rstrip("/")
+        api_key = str(config.get("api_key") or "").strip()
+        if provider not in {"openai", "openai-compatible"} or not all((model, api_base, api_key)):
+            raise ValueError("Configure a model in Agent Settings before using chat")
+        client = AsyncOpenAI(api_key=api_key, base_url=api_base, timeout=60, max_retries=1)
+        response = await client.chat.completions.create(model=model, messages=messages, max_tokens=max_tokens, temperature=0.3)
+        content = response.choices[0].message.content if response.choices else ""
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("The model returned an empty response")
+        return content, {"provider": provider, "model": model}
+
+    async def _agent_model_test(ws, req_id, params, session_id):
+        try:
+            await _agent_completion([{"role": "user", "content": "Reply with OK."}], 8)
+            await channel.send_response(ws, req_id, ok=True, payload={"ok": True})
+        except Exception as exc:
+            await channel.send_response(ws, req_id, ok=False, error=str(exc), code="MODEL_CONNECTION_ERROR")
+
+    async def _agent_chat(ws, req_id, params, session_id):
+        raw_messages = params.get("messages", []) if isinstance(params, dict) else []
+        messages = [
+            {"role": str(item.get("role") or "user"), "content": str(item.get("content") or "")}
+            for item in raw_messages[-30:]
+            if isinstance(item, dict) and item.get("role") in {"system", "user", "assistant"} and str(item.get("content") or "").strip()
+        ]
+        if not messages:
+            await channel.send_response(ws, req_id, ok=False, error="A chat message is required", code="BAD_REQUEST")
+            return
+        try:
+            content, model_info = await _agent_completion(messages)
+            await channel.send_response(ws, req_id, ok=True, payload={"content": content, **model_info})
+        except Exception as exc:
+            await channel.send_response(ws, req_id, ok=False, error=str(exc), code="MODEL_ERROR")
+
     async def _path_get(ws, req_id, params, session_id):
         """读 browser.chrome_path 并返回给前端（会解析环境变量）。"""
         try:
@@ -1144,128 +1216,6 @@ def _register_web_handlers(bind: WebHandlersBindParams) -> None:
                 ws, req_id, ok=False,
                 error=str(e), code="INTERNAL_ERROR"
             )
-
-    def _social_station_state_path() -> str:
-        return str(get_user_workspace_dir() / 'social_station_state.json')
-
-    def _load_social_station_state() -> dict[str, Any]:
-        state_path = _social_station_state_path()
-        if os.path.exists(state_path):
-            try:
-                with open(state_path, 'r', encoding='utf-8') as f:
-                    raw = json.load(f)
-                if isinstance(raw, dict):
-                    return raw
-            except Exception as exc:  # noqa: BLE001
-                logger.warning('[social.station] failed to load state: %s', exc)
-        return {}
-
-    def _build_social_station_overview() -> dict[str, Any]:
-        config = get_config_raw() or {}
-        channels_conf = config.get('channels', {}) if isinstance(config, dict) else {}
-        state = _load_social_station_state()
-        connections_override = state.get('connections', {}) if isinstance(state.get('connections'), dict) else {}
-        templates = state.get('templates') if isinstance(state.get('templates'), list) else []
-        agents = state.get('agents') if isinstance(state.get('agents'), list) else []
-        rss_state = state.get('rss') if isinstance(state.get('rss'), dict) else {}
-        main_agent = state.get('main_agent') if isinstance(state.get('main_agent'), dict) else {}
-
-        platform_rows = [
-            ('facebook', 'Facebook', ['oauth', 'page_post', 'image_post', 'scheduled_post']),
-            ('x', 'X / Twitter', ['oauth', 'thread_post', 'image_post', 'scheduled_post']),
-            ('instagram', 'Instagram', ['oauth', 'image_post', 'reel_post', 'scheduled_post']),
-            ('tiktok', 'TikTok', ['oauth', 'video_post', 'scheduled_post']),
-            ('linkedin', 'LinkedIn', ['oauth', 'text_post', 'image_post', 'scheduled_post']),
-            ('youtube', 'YouTube', ['oauth', 'video_post', 'scheduled_post']),
-            ('rss', 'RSS', ['feed_ingest', 'content_transform', 'publish_routing']),
-        ]
-
-        enabled_keys = {'facebook', 'x', 'instagram', 'tiktok', 'linkedin', 'youtube'}
-        connections = []
-        for platform, label, capabilities in platform_rows:
-            override = connections_override.get(platform, {}) if isinstance(connections_override.get(platform), dict) else {}
-            conf = channels_conf.get(platform, {}) if isinstance(channels_conf.get(platform), dict) else {}
-            enabled = bool(conf.get('enabled')) if platform in enabled_keys else bool(rss_state.get('enabled', False))
-            status = 'connected' if enabled else override.get('status', 'needs_config' if platform in enabled_keys else 'planned')
-            connections.append({
-                'platform': platform,
-                'label': override.get('label', label),
-                'status': status,
-                'enabled': enabled,
-                'connectedAccount': override.get('connectedAccount') or conf.get('account_name') or conf.get('username') or conf.get('page_id') or '',
-                'details': override.get('details') or conf.get('note') or '',
-                'capabilities': override.get('capabilities', capabilities),
-            })
-
-        if not templates:
-            templates = [
-                {
-                    'id': 'social-post-text',
-                    'name': 'Universal text post',
-                    'platforms': ['facebook', 'x', 'linkedin'],
-                    'post_types': ['text', 'link'],
-                    'status': 'draft',
-                    'schedule': 'Needs backend wiring',
-                    'notes': 'Wire composer + scheduler + publish adapters for text/link posts.',
-                },
-                {
-                    'id': 'social-post-media',
-                    'name': 'Media publishing',
-                    'platforms': ['instagram', 'tiktok', 'youtube'],
-                    'post_types': ['image', 'video', 'carousel'],
-                    'status': 'draft',
-                    'schedule': 'Needs backend wiring',
-                    'notes': 'Map media upload, validation, and scheduling to each platform capability set.',
-                },
-                {
-                    'id': 'social-rss',
-                    'name': 'RSS → social pipeline',
-                    'platforms': ['rss', 'x', 'facebook', 'linkedin'],
-                    'post_types': ['rss', 'text', 'link'],
-                    'status': 'draft',
-                    'schedule': 'Feed-driven',
-                    'notes': 'Transform feed entries into queueable post drafts with approval/autopublish controls.',
-                },
-            ]
-
-        if not agents:
-            agents = [
-                {
-                    'id': 'social-agent-default',
-                    'name': 'Default Social Agent',
-                    'status': 'draft',
-                    'goal': 'Create, schedule, and publish social content according to user-defined rules.',
-                    'capabilities': ['draft_posts', 'schedule_posts', 'repurpose_rss', 'engagement_rules'],
-                }
-            ]
-
-        return {
-            'connections': connections,
-            'templates': templates,
-            'agents': agents,
-            'main_agent': {
-                'connected': bool(main_agent.get('connected', True)),
-                'scope': main_agent.get('scope', ['connections', 'posting', 'scheduler', 'rss', 'agents']),
-                'notes': main_agent.get('notes', 'Main chat agent should eventually control all Social Station features, including platform linking, scheduling, RSS jobs, and agent orchestration.'),
-            },
-            'rss': {
-                'enabled': bool(rss_state.get('enabled', False)),
-                'feed_count': int(rss_state.get('feed_count', 0) or 0),
-                'publish_targets': rss_state.get('publish_targets', ['x', 'facebook', 'linkedin']),
-                'notes': rss_state.get('notes', 'No RSS pipeline has been fully wired yet. Add feed definitions and publish mappings in social_station_state.json or implement UI write flows.'),
-            },
-            'paths': {
-                'config': str(get_config_file()),
-                'state': _social_station_state_path(),
-            },
-        }
-
-    async def _social_station_overview(ws, req_id, params, session_id):
-        try:
-            await channel.send_response(ws, req_id, ok=True, payload=_build_social_station_overview())
-        except Exception as e:  # noqa: BLE001
-            logger.exception('[social.station.overview] %s', e)
-            await channel.send_response(ws, req_id, ok=False, error=str(e), code='INTERNAL_ERROR')
 
     async def _channel_feishu_get_conf(ws, req_id, params, session_id):
         """返回 FeishuChannel 的当前配置（由 ChannelManager 管理）。"""
@@ -1885,6 +1835,11 @@ def _register_web_handlers(bind: WebHandlersBindParams) -> None:
     channel.register_method("auth.signout", _auth_signout)
     channel.register_method("user.settings.get", _user_settings_get)
     channel.register_method("user.settings.set", _user_settings_set)
+    channel.register_method("agent.model.get", _agent_model_get)
+    channel.register_method("agent.model.set", _agent_model_set)
+    channel.register_method("agent.model.delete", _agent_model_delete)
+    channel.register_method("agent.model.test", _agent_model_test)
+    channel.register_method("agent.chat", _agent_chat)
 
     channel.register_method("session.list", _session_list)
     channel.register_method("session.create", _session_create)
@@ -1910,7 +1865,6 @@ def _register_web_handlers(bind: WebHandlersBindParams) -> None:
     channel.register_method("heartbeat.get_conf", _heartbeat_get_conf)
     channel.register_method("heartbeat.set_conf", _heartbeat_set_conf)
     channel.register_method("heartbeat.get_path", _heartbeat_get_path)
-    channel.register_method("social.station.overview", _social_station_overview)
 
     # PI Agent (features supervisor) - registers pi.* methods
     try:
@@ -1918,48 +1872,39 @@ def _register_web_handlers(bind: WebHandlersBindParams) -> None:
         register_pi_handlers(channel)
     except Exception as _pi_exc:  # noqa: BLE001
         logger.exception("[pi_agent] failed to register handlers: %s", _pi_exc)
-    # Social Station - registers 24 social.station.* methods
-    try:
-        from jiuwenclaw.pi_agent.social_station import register_social_station_handlers
-        register_social_station_handlers(channel)
-    except Exception as _ss_exc:  # noqa: BLE001
-        logger.exception("[social.station] failed to register handlers: %s", _ss_exc)
-    # App Builder - registers app.builder.* methods (AI-driven landing page / site builder)
-    try:
-        from jiuwenclaw.pi_agent.app_builder import register_app_builder_handlers
-        register_app_builder_handlers(channel, agent_client=agent_client)
-    except Exception as _ab_exc:  # noqa: BLE001
-        logger.exception("[app.builder] failed to register handlers: %s", _ab_exc)
     # Project Flow - URL ingestion, connected AI prompts, and fal.ai generators
     try:
         from jiuwenclaw.pi_agent.project_flow import register_project_flow_handlers
         register_project_flow_handlers(channel)
     except Exception as _pf_exc:  # noqa: BLE001
         logger.exception("[project_flow] failed to register handlers: %s", _pf_exc)
-    # Social Station Larry autonomous agent - social.larry.* methods (Auto tab)
-    try:
-        from jiuwenclaw.pi_agent.social_larry import register_social_larry_handlers
-        register_social_larry_handlers(channel)
-    except Exception as _sl_exc:  # noqa: BLE001
-        logger.exception("[social.larry] failed to register handlers: %s", _sl_exc)
     # Storage - disk-backed user media/document library + drive connections
     try:
         from jiuwenclaw.pi_agent.storage import register_storage_handlers
         register_storage_handlers(channel)
     except Exception as _storage_exc:  # noqa: BLE001
         logger.exception("[storage] failed to register handlers: %s", _storage_exc)
-    # Email - outbound mail transport + persisted templates/campaign state
+    # Team Up - tenant-scoped teams, feature grants, and messaging.
     try:
-        from jiuwenclaw.pi_agent.email import register_email_handlers
-        register_email_handlers(channel)
-    except Exception as _email_exc:  # noqa: BLE001
-        logger.exception("[email] failed to register handlers: %s", _email_exc)
-    # Lead Gen - scraper-backed prospect discovery workflows
+        from jiuwenclaw.team_up import register_team_up_handlers
+        register_team_up_handlers(channel)
+    except Exception as _team_up_exc:  # noqa: BLE001
+        logger.exception("[team_up] failed to register handlers: %s", _team_up_exc)
     try:
-        from jiuwenclaw.pi_agent.lead_gen import register_lead_gen_handlers
-        register_lead_gen_handlers(channel)
-    except Exception as _lead_gen_exc:  # noqa: BLE001
-        logger.exception("[lead_gen] failed to register handlers: %s", _lead_gen_exc)
+        from jiuwenclaw.google_calendar import register_google_calendar_handlers
+        register_google_calendar_handlers(channel)
+    except Exception as _calendar_exc:  # noqa: BLE001
+        logger.exception("[google_calendar] failed to register handlers: %s", _calendar_exc)
+    try:
+        from jiuwenclaw.communications import register_communications_handlers
+        register_communications_handlers(channel)
+    except Exception as _communications_exc:  # noqa: BLE001
+        logger.exception("[communications] failed to register handlers: %s", _communications_exc)
+    try:
+        from jiuwenclaw.pi_agent.docuseal import register_docuseal_handlers
+        register_docuseal_handlers(channel)
+    except Exception as _docuseal_exc:  # noqa: BLE001
+        logger.exception("[docuseal] failed to register handlers: %s", _docuseal_exc)
     channel.register_method("channel.feishu.get_conf", _channel_feishu_get_conf)
     channel.register_method("channel.feishu.set_conf", _channel_feishu_set_conf)
     channel.register_method("channel.xiaoyi.get_conf", _channel_xiaoyi_get_conf)

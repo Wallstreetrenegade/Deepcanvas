@@ -489,7 +489,9 @@ class WebClient {
     if (options.apiBase) params.set('api_base', options.apiBase);
     if (options.model) params.set('model', options.model);
     if (options.projectPath) params.set('project_path', options.projectPath);
-    if (options.authToken) params.set('auth_token', options.authToken);
+    // Never place bearer tokens in a WebSocket URL. URLs are routinely
+    // captured by reverse-proxy, access, and handshake logs. Auth is attached
+    // to each RPC frame by request(), which keeps it out of request targets.
     const query = params.toString();
     const target = `${base}${path}`;
     return query ? `${target}?${query}` : target;

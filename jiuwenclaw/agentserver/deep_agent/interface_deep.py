@@ -1480,7 +1480,7 @@ class JiuWenClawDeepAdapter:
             logger.warning("[JiuWenClawDeepAdapter] skill tools registration failed: %s", exc)
 
         # Features / PI tools: give the main agent visibility into the
-        # Kanban / CRM / Project Flow / Social Station workspaces.
+        # Feature workspace tools.
         try:
             from jiuwenclaw.agentserver.tools.features_tools import get_feature_tools
             _feature_tool_names: list[str] = []

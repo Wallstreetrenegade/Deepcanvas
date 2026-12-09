@@ -131,6 +131,15 @@ export function getProviderModels(bucket: ProviderBucket, provider: string): str
   return fallback ? [fallback] : [];
 }
 
+export function normalizeModelSelection(bucket: ProviderBucket, provider: string, value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed || getProviderModels(bucket, provider).includes(trimmed)) return trimmed;
+  if (isKnownProviderDefault(bucket, 'model', trimmed)) {
+    return getProviderDefault(bucket, provider).model;
+  }
+  return trimmed;
+}
+
 export function isKnownProviderDefault(bucket: ProviderBucket, field: keyof ProviderDefaults, value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return true;

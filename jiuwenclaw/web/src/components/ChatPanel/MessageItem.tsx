@@ -19,9 +19,11 @@ import remarkGfm from 'remark-gfm';
 interface MessageItemProps {
   message: Message;
   autoSpeak?: boolean;
+  onEdit?: (message: Message, content: string) => Promise<void>;
+  onDelete?: (message: Message) => Promise<void>;
 }
 
-export function MessageItem({ message, autoSpeak = false }: MessageItemProps) {
+export function MessageItem({ message, autoSpeak = false, onEdit, onDelete }: MessageItemProps) {
   const { t } = useTranslation();
   const {
     id,
@@ -38,6 +40,9 @@ export function MessageItem({ message, autoSpeak = false }: MessageItemProps) {
   const [hasAutoSpoken, setHasAutoSpoken] = useState(false);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editValue, setEditValue] = useState(content);
+  const [isMutating, setIsMutating] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // TTS
@@ -127,6 +132,36 @@ export function MessageItem({ message, autoSpeak = false }: MessageItemProps) {
       document.body.removeChild(textarea);
     }
   }, [content]);
+
+  const handleSaveEdit = useCallback(async () => {
+    const next = editValue.trim();
+    if (!onEdit || !next || next === content) {
+      setIsEditing(false);
+      setEditValue(content);
+      return;
+    }
+    setIsMutating(true);
+    try {
+      await onEdit(message, next);
+      setIsEditing(false);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Message could not be edited.');
+    } finally {
+      setIsMutating(false);
+    }
+  }, [content, editValue, message, onEdit]);
+
+  const handleDelete = useCallback(async () => {
+    if (!onDelete || !window.confirm('Delete this message?')) return;
+    setIsMutating(true);
+    try {
+      await onDelete(message);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Message could not be deleted.');
+    } finally {
+      setIsMutating(false);
+    }
+  }, [message, onDelete]);
 
   // 自动朗读新消息（仅助手消息，由父组件通过 autoSpeak 控制）
   useEffect(() => {
@@ -391,7 +426,35 @@ export function MessageItem({ message, autoSpeak = false }: MessageItemProps) {
           ) : (
             <>
               <div className="chat-text" data-testid={!isUser ? 'thinking-body' : undefined}>
-                {isUser ? (
+                {isEditing ? (
+                  <div className="min-w-[260px] space-y-2">
+                    <textarea
+                      value={editValue}
+                      onChange={(event) => setEditValue(event.target.value)}
+                      className="w-full min-h-24 resize-y rounded-lg border border-accent/40 bg-black/30 p-2.5 text-inherit outline-none focus:border-accent"
+                      disabled={isMutating}
+                      autoFocus
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        className="rounded-md border border-white/15 px-2.5 py-1 text-xs"
+                        onClick={() => { setIsEditing(false); setEditValue(content); }}
+                        disabled={isMutating}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-md bg-accent px-2.5 py-1 text-xs text-black"
+                        onClick={() => void handleSaveEdit()}
+                        disabled={isMutating || !editValue.trim()}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                ) : isUser ? (
                   <span className="whitespace-pre-wrap">{content}</span>
                 ) : (
                   <ReactMarkdown 
@@ -441,6 +504,36 @@ export function MessageItem({ message, autoSpeak = false }: MessageItemProps) {
             </button>
           )}
 
+          {!isStreaming && onEdit && (
+            <button
+              type="button"
+              onClick={() => { setEditValue(content); setIsEditing(true); }}
+              disabled={isMutating}
+              className="p-1.5 rounded-md transition-colors hover:text-accent hover:bg-secondary disabled:opacity-40"
+              title="Edit message"
+              aria-label="Edit message"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897L16.862 4.487zM19.5 7.125L16.875 4.5M18 14.25v4.125A2.625 2.625 0 0115.375 21H5.625A2.625 2.625 0 013 18.375V8.625A2.625 2.625 0 015.625 6H9.75" />
+              </svg>
+            </button>
+          )}
+
+          {!isStreaming && onDelete && (
+            <button
+              type="button"
+              onClick={() => void handleDelete()}
+              disabled={isMutating}
+              className="p-1.5 rounded-md transition-colors hover:text-red-400 hover:bg-red-500/10 disabled:opacity-40"
+              title="Delete message"
+              aria-label="Delete message"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166M19.228 5.79L18.16 19.673A2.25 2.25 0 0115.916 21H8.084a2.25 2.25 0 01-2.244-2.327L4.772 5.79m14.456 0A48.108 48.108 0 0015.75 5.4m-10.978.39c.342-.052.682-.107 1.022-.165M6.75 5.625V4.5A2.25 2.25 0 019 2.25h6A2.25 2.25 0 0117.25 4.5v1.125" />
+              </svg>
+            </button>
+          )}
+
           {showTTS && (
             <button
               onClick={handleSpeak}
@@ -468,3 +561,4 @@ export function MessageItem({ message, autoSpeak = false }: MessageItemProps) {
     </div>
   );
 }
+

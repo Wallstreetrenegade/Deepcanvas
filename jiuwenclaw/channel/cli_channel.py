@@ -151,8 +151,6 @@ _CLI_CONFIG_SET_ENV_MAP = {
     "vision_api_key": "VISION_API_KEY",
     "vision_model": "VISION_MODEL_NAME",
     "vision_provider": "VISION_PROVIDER",
-    "email_address": "EMAIL_ADDRESS",
-    "email_token": "EMAIL_TOKEN",
     "embed_api_key": "EMBED_API_KEY",
     "embed_api_base": "EMBED_API_BASE",
     "embed_model": "EMBED_MODEL",
@@ -238,11 +236,6 @@ def _build_config_schema() -> list[dict]:
         {"key": "perplexity_api_key", "label": "Perplexity API Key", "group": "Search & External", "type": "password",
          "sensitive": True, "source": "env", "default": empty},
         {"key": "github_token", "label": "GitHub Token", "group": "Search & External", "type": "password",
-         "sensitive": True, "source": "env", "default": empty},
-        # Email
-        {"key": "email_address", "label": "邮箱地址", "group": "Email", "type": "string",
-         "source": "env", "default": empty},
-        {"key": "email_token", "label": "邮箱Token", "group": "Email", "type": "password",
          "sensitive": True, "source": "env", "default": empty},
         # Features
         {"key": "context_engine_enabled", "label": "上下文压缩", "group": "Features",

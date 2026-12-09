@@ -8,19 +8,11 @@ import { useState, useCallback, useEffect, useRef, Component, ReactNode } from '
 
 import { ChatPanel } from './components/ChatPanel';
 import { SessionSidebar } from './components/SessionSidebar';
-import { SkillPanel } from './components/SkillPanel';
-import { AgentPanel } from './components/AgentPanel/index';
-import { SessionsPanel } from './components/SessionsPanel';
-import { HeartbeatPanel } from './components/HeartbeatPanel';
-import CronPanel from './components/CronPanel';
+import { resetFeatureMirrorQueues } from './services/piMirror';
 import { ToolPanel } from './components/ToolPanel';
-import { ConfigPanel } from './components/ConfigPanel';
-import { ChannelsPanel } from './components/ChannelsPanel';
-import { BrowserPanel } from './components/BrowserPanel';
-import { UpdatePanel } from './components/UpdatePanel';
+import { AgentSettings, type AgentSettingsSection } from './components/AgentSettings';
 import { StatusBar } from './components/StatusBar';
 import { FeatureWorkspace } from './components/FeatureWorkspace';
-import { FEATURE_APP_UPDATER_UI } from './featureFlags';
 import { HeartbeatMessageModal } from './features/HeartbeatMessageModal';
 import {
   beginHistoryRestore,
@@ -34,14 +26,52 @@ import {
 } from './features/tool-events/toolEventNormalizer';
 import { useWebSocket } from './hooks';
 import { webRequest } from './services/webClient';
-import { AgentMode, UserAnswer } from './types';
+import { TeamUp } from './components/TeamUp';
+import { Dialer } from './components/Dialer';
+import { NotificationCenter } from './components/NotificationCenter';
+import { AgentMode, Message, UserAnswer } from './types';
 import { useSessionStore, useChatStore, useTodoStore } from './stores';
-import { useFeatureStore } from './stores/featureStore';
+import { FEATURE_ORDER, useFeatureStore, type FeatureKey } from './stores/featureStore';
 import { useTranslation } from 'react-i18next';
 import i18n from './i18n';
+import { getApiBase } from './utils/env';
 import './App.css';
 
-type MainNavKey = 'chat' | 'skills' | 'agents' | 'sessions' | 'heartbeat' | 'cron' | 'channels' | 'configpanel' | 'browserpanel' | 'updatepanel';
+type MainNavKey = 'chat' | 'settings-skills' | 'settings-connections' | 'settings-models' | 'settings-soul' | 'settings-memory' | 'settings-activity';
+
+const WORKSPACE_STORAGE_KEY = 'deepcanvas_workspace';
+const MAIN_NAV_KEYS: MainNavKey[] = ['chat', 'settings-skills', 'settings-connections', 'settings-models', 'settings-soul', 'settings-memory', 'settings-activity'];
+
+interface StoredWorkspace {
+  activeNav: MainNavKey;
+  activeFeature: FeatureKey | null;
+}
+
+function getStoredWorkspace(userId: string): StoredWorkspace {
+  const fallback: StoredWorkspace = { activeNav: 'chat', activeFeature: null };
+  try {
+    const raw = localStorage.getItem(`${WORKSPACE_STORAGE_KEY}_${userId}`);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<StoredWorkspace>;
+    const activeNav = MAIN_NAV_KEYS.includes(parsed.activeNav as MainNavKey)
+      ? parsed.activeNav as MainNavKey
+      : 'chat';
+    const activeFeature = FEATURE_ORDER.includes(parsed.activeFeature as FeatureKey)
+      ? parsed.activeFeature as FeatureKey
+      : null;
+    return { activeNav, activeFeature: activeNav === 'chat' ? activeFeature : null };
+  } catch {
+    return fallback;
+  }
+}
+
+function storeWorkspace(userId: string, workspace: StoredWorkspace): void {
+  try {
+    localStorage.setItem(`${WORKSPACE_STORAGE_KEY}_${userId}`, JSON.stringify(workspace));
+  } catch {
+    // Browsers may block storage in hardened/private modes; navigation still works normally.
+  }
+}
 
 // 错误边界组件
 interface ErrorBoundaryState {
@@ -183,6 +213,9 @@ function ThemeToggle() {
 // 会话 ID 持久化（使用 sessionStorage：同标签页刷新保留，多标签页隔离）
 const SESSION_STORAGE_KEY = 'openjiuwen_current_session';
 const AUTH_STORAGE_KEY = 'exclaw_auth_session';
+const LOCAL_AUTH_BYPASS = import.meta.env.DEV && import.meta.env.VITE_AUTH_BYPASS !== 'false';
+const LOCAL_AUTH_EMAIL = 'local@deepcanvas.dev';
+const LOCAL_AUTH_PASSWORD = 'deepcanvas-local-dev';
 
 interface AuthUser {
   id: string;
@@ -217,6 +250,22 @@ function storeAuthSession(session: AuthSession | null) {
     }
   } catch {
     // ignore
+  }
+}
+
+async function createLocalAuthSession(): Promise<AuthSession> {
+  try {
+    return await webRequest<AuthSession>(
+      'auth.signin',
+      { email: LOCAL_AUTH_EMAIL, password: LOCAL_AUTH_PASSWORD },
+      { timeoutMs: 20000 },
+    );
+  } catch {
+    return webRequest<AuthSession>(
+      'auth.signup',
+      { email: LOCAL_AUTH_EMAIL, password: LOCAL_AUTH_PASSWORD, displayName: 'Local User' },
+      { timeoutMs: 20000 },
+    );
   }
 }
 
@@ -362,22 +411,96 @@ function AuthScreen({
             ← Back to home
           </button>
         )}
+        <div className="auth-legal-links">
+          <a href="/about">About</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/terms">Terms</a>
+        </div>
       </form>
     </div>
+  );
+}
+
+type PublicPageKind = 'about' | 'privacy' | 'terms';
+
+function PublicPage({ kind }: { kind: PublicPageKind }) {
+  const titles: Record<PublicPageKind, string> = {
+    about: 'About Deep Canvas',
+    privacy: 'Privacy Policy',
+    terms: 'Terms of Service',
+  };
+
+  return (
+    <main className="public-page">
+      <nav className="public-page__nav">
+        <a className="public-page__brand" href="/"><span>DC</span> Deep Canvas</a>
+        <div><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/">Sign in</a></div>
+      </nav>
+      <article className="public-page__content">
+        <p className="public-page__eyebrow">Deep Canvas Executive Workspace</p>
+        <h1>{titles[kind]}</h1>
+        {kind === 'about' ? (
+          <>
+            <p>Deep Canvas is a secure team workspace for customer relationship management, tasks, project boards, communications, and calendar planning.</p>
+            <h2>Google Calendar integration</h2>
+            <p>Users may connect their own Google Calendar to display calendar events inside the Deep Canvas Kanban calendar and create calendar events from Deep Canvas. Connecting Google Calendar is optional and requires the user’s explicit permission.</p>
+            <h2>Support</h2>
+            <p>Questions about Deep Canvas or connected accounts can be sent to <a href="mailto:joshua@digitalarkitects.com">joshua@digitalarkitects.com</a>.</p>
+          </>
+        ) : kind === 'privacy' ? (
+          <>
+            <p className="public-page__updated">Effective December 1, 2026</p>
+            <p>This policy explains how Deep Canvas handles information when you use the service, including information received through Google APIs.</p>
+            <h2>Information we process</h2>
+            <p>We process account information, workspace content you choose to enter, service logs needed for reliability and security, and integration data you authorize. If you connect Google Calendar, Deep Canvas processes OAuth tokens and calendar event details needed to display, synchronize, and create events at your direction.</p>
+            <h2>How information is used</h2>
+            <p>Information is used only to provide, secure, maintain, troubleshoot, and improve the features you request. Google Calendar data is not used for advertising, sold, or used to train generalized artificial-intelligence models.</p>
+            <h2>Google API data</h2>
+            <p>Deep Canvas’s use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy, including its Limited Use requirements. Calendar access is used only for user-facing calendar functionality.</p>
+            <h2>Storage and sharing</h2>
+            <p>Integration tokens are encrypted at rest and stored separately for each authenticated user. We disclose information only to infrastructure providers acting on our behalf, when a user directs us to do so, or when required by law. We do not allow one customer or company to access another customer’s workspace or connected calendar.</p>
+            <h2>Retention and deletion</h2>
+            <p>We retain information while an account or integration remains active and as necessary for security, legal, and backup obligations. Users may revoke Google access from their Google Account and request deletion of stored integration data or their account by contacting us.</p>
+            <h2>Contact</h2>
+            <p>Privacy and deletion requests: <a href="mailto:joshua@digitalarkitects.com">joshua@digitalarkitects.com</a>.</p>
+          </>
+        ) : (
+          <>
+            <p className="public-page__updated">Effective December 1, 2026</p>
+            <p>By using Deep Canvas, you agree to these terms. You must use the service lawfully, keep your credentials secure, and access only information and accounts you are authorized to use.</p>
+            <h2>Connected services</h2>
+            <p>Optional third-party integrations, including Google Calendar, are governed by the third party’s terms in addition to these terms. You control whether an integration is connected and may revoke it through the applicable provider.</p>
+            <h2>Your content</h2>
+            <p>You retain ownership of content you submit. You grant Deep Canvas the limited permission required to host, process, and transmit that content solely to operate the service and the features you request.</p>
+            <h2>Availability and acceptable use</h2>
+            <p>We work to keep the service secure and available but cannot guarantee uninterrupted operation. You may not misuse the service, attempt unauthorized access, interfere with other users, or use it to violate applicable laws or third-party rights.</p>
+            <h2>Account termination</h2>
+            <p>Access may be suspended for security threats, unlawful activity, material violations of these terms, or nonpayment where applicable. You may request account deletion by contacting support.</p>
+            <h2>Contact</h2>
+            <p>Questions: <a href="mailto:joshua@digitalarkitects.com">joshua@digitalarkitects.com</a>.</p>
+          </>
+        )}
+      </article>
+    </main>
   );
 }
 
 function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSignOut: () => void }) {
   const { t } = useTranslation();
   const userSessionStorageKey = `${SESSION_STORAGE_KEY}_${authSession.user.id}`;
+  const initialWorkspaceRef = useRef<StoredWorkspace | null>(null);
+  if (!initialWorkspaceRef.current) {
+    initialWorkspaceRef.current = getStoredWorkspace(authSession.user.id);
+    useFeatureStore.setState({ activeFeature: initialWorkspaceRef.current.activeFeature });
+  }
   // 优先使用存储的会话 ID，避免每次刷新创建新会话
   const [sessionId, setSessionId] = useState<string>(() => {
     const stored = getStoredSessionId(userSessionStorageKey);
     return stored || 'new';
   });
-  const [activeNav, setActiveNav] = useState<MainNavKey>('chat');
-  const [serverConfig, setServerConfig] = useState<Record<string, unknown> | null>(null);
-  const [configError, setConfigError] = useState<string | null>(null);
+  const [activeNav, setActiveNav] = useState<MainNavKey>(() => initialWorkspaceRef.current?.activeNav || 'chat');
+  const [, setServerConfig] = useState<Record<string, unknown> | null>(null);
+  const [, setConfigError] = useState<string | null>(null);
   const [initialDataLoaded, setInitialDataLoaded] = useState(false);
   const [restartModalOpen, setRestartModalOpen] = useState(false);
   const [restartSuccess, setRestartSuccess] = useState(false);
@@ -387,30 +510,18 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
   const [heartbeatToastVisible, setHeartbeatToastVisible] = useState(false);
   const [heartbeatToastMessage, setHeartbeatToastMessage] = useState('');
   const [heartbeatModalOpen, setHeartbeatModalOpen] = useState(false);
-  const [hasVisitedSkills, setHasVisitedSkills] = useState(false);
-  const [hasVisitedChannels, setHasVisitedChannels] = useState(false);
-  const startupUpdateCheckRef = useRef(false);
   /** 从 SkillNet 等入口跳转配置页时，首次展开对应配置分组（如第三方服务） */
-  const [configInitialExpandGroup, setConfigInitialExpandGroup] = useState<string | null>(null);
   const activeFeature = useFeatureStore((state) => state.activeFeature);
   const closeFeature = useFeatureStore((state) => state.closeFeature);
   useEffect(() => {
-    if (activeNav !== 'configpanel') {
-      setConfigInitialExpandGroup(null);
-    }
-  }, [activeNav]);
-
+    storeWorkspace(authSession.user.id, { activeNav, activeFeature });
+  }, [activeFeature, activeNav, authSession.user.id]);
   useEffect(() => {
     if (activeNav !== 'chat' && activeFeature) {
       closeFeature();
     }
   }, [activeFeature, activeNav, closeFeature]);
 
-  useEffect(() => {
-    if (!FEATURE_APP_UPDATER_UI && activeNav === 'updatepanel') {
-      setActiveNav('chat');
-    }
-  }, [activeNav]);
   const restartAutoCloseTimerRef = useRef<number | null>(null);
   const newSessionToastTimerRef = useRef<number | null>(null);
   const heartbeatToastTimerRef = useRef<number | null>(null);
@@ -424,6 +535,9 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
   /** 仅用于强制重跑「首屏 history」effect：从会话列表恢复时若 sessionId 未变，也要重新拉 history 并恢复 historyPagerMeta */
   const [historyBootstrapKey, setHistoryBootstrapKey] = useState(0);
   const sessionIdRef = useRef(sessionId);
+  // Newly created conversations have no history to restore. Mark them so the
+  // history bootstrap cannot race the first HTTP model response and clear it.
+  const skipHistoryRestoreSessionRef = useRef<string | null>(null);
   const historyRestoreHandleRef = useRef<HistoryRestoreHandle | null>(null);
   const historyPageHandleRef = useRef<HistoryRestoreHandle | null>(null);
   /** 为 true 表示刚从「会话列表」恢复；history 为空时在 useEffect 的 onEmpty 中提示一次 */
@@ -445,11 +559,14 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
   const { setCurrentSession, setSessions, mode, heartbeatMessage, heartbeatUpdatedAt } = useSessionStore();
   const {
     clearMessages,
+    updateMessage,
+    removeMessage,
     clearSubtasks,
     addMessage,
     addToolCall,
     addToolResult,
     prependMessages,
+    messages,
     isProcessing,
     setProcessing,
     setThinking,
@@ -459,9 +576,8 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
 
   // WebSocket 连接 - provider 由后端配置决定 - provider 由后端配置决定，前端默认不在 URL query 传递
   const {
-    isConnected,
+    isConnected: legacyConnected,
     request,
-    sendMessage,
     pause,
     cancel,
     supplement,
@@ -469,6 +585,7 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
     switchMode,
     sendUserAnswer,
   } = useWebSocket({
+    enabled: activeFeature !== null,
     activeSessionId: sessionId,
     authToken: authSession.token,
     onConnect: (payload) => {
@@ -498,13 +615,18 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
       console.error('WebSocket error:', error);
     },
   });
+  // Chat and settings use the authenticated REST backend and are healthy
+  // independently of the optional legacy feature socket.
+  const isConnected = activeFeature === null ? true : legacyConnected;
 
   // 获取会话列表
   const fetchSessions = useCallback(async () => {
     try {
-      const payload = await request<{ sessions?: unknown[] }>('session.list', {
-        limit: 20,
+      const response = await fetch(`${getApiBase()}/api/v1/chat/sessions`, {
+        headers: { Authorization: `Bearer ${authSession.token}` },
       });
+      const payload = await response.json() as { sessions?: unknown[] };
+      if (!response.ok) throw new Error('Unable to load chat history.');
       if (payload?.sessions && Array.isArray(payload.sessions)) {
         // 兼容新格式(对象数组)和旧格式(字符串数组)
         const normalized = payload.sessions.map((item) => {
@@ -512,7 +634,11 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
             return { session_id: item } as Parameters<typeof setSessions>[0][number];
           }
           if (item && typeof item === 'object') {
-            return item as Parameters<typeof setSessions>[0][number];
+            const value = item as Record<string, unknown>;
+            return {
+              ...value,
+              session_id: String(value.session_id || value.id || ''),
+            } as Parameters<typeof setSessions>[0][number];
           }
           return null;
         }).filter(Boolean) as Parameters<typeof setSessions>[0];
@@ -521,31 +647,9 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
     } catch (error) {
       console.error('Failed to fetch sessions:', error);
     }
-  }, [request, setSessions]);
+  }, [authSession.token, setSessions]);
 
   // 获取服务端配置（通过 WS 方法）
-  const fetchConfig = useCallback(async () => {
-    try {
-      const config = await request<Record<string, unknown>>('config.get');
-      setServerConfig(config);
-      setConfigError(null);
-    } catch (error) {
-      console.error('Failed to fetch config:', error);
-      setServerConfig(null);
-      setConfigError(t('app.configError'));
-    }
-  }, [request, t]);
-
-  useEffect(() => {
-    if (!FEATURE_APP_UPDATER_UI || !isConnected || startupUpdateCheckRef.current) {
-      return;
-    }
-    startupUpdateCheckRef.current = true;
-    void request('updater.check', { manual: false }).catch((updateError) => {
-      console.warn('Startup updater check failed:', updateError);
-    });
-  }, [isConnected, request]);
-
   const clearRestartAutoCloseTimer = useCallback(() => {
     if (restartAutoCloseTimerRef.current != null) {
       window.clearTimeout(restartAutoCloseTimerRef.current);
@@ -666,11 +770,10 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
       return;
     }
     void (async () => {
-      await fetchConfig();
       await fetchSessions();
       setInitialDataLoaded(true);
     })();
-  }, [fetchConfig, fetchSessions, initialDataLoaded, isConnected]);
+  }, [fetchSessions, initialDataLoaded, isConnected]);
 
   // 聊天处理完成后刷新会话列表，以便拾取自动生成的标题等元数据更新
   const prevProcessingRef = useRef(false);
@@ -685,7 +788,6 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
   useEffect(() => {
     if (!isConnected) return;
     i18n.changeLanguage('en');
-    void webRequest('locale.set_conf', { preferred_language: 'en' }).catch(() => {});
   }, [isConnected]);
 
   // 当会话 ID 变化或页面加载时，自动加载历史会话
@@ -693,7 +795,12 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
     if (!isConnected || !sessionId || sessionId === 'new') return;
     
     // 仅处理以 sess_ 开头的会话 ID
-    if (!sessionId.startsWith('sess_')) return;
+    // Retired: JiuwenClaw history must never compete with Deep Canvas chat.
+    return;
+
+    if (skipHistoryRestoreSessionRef.current === sessionId) {
+      return;
+    }
     
     // 清理之前的历史加载句柄
     disposeInFlightHistoryHandles();
@@ -792,16 +899,8 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
         setHistoryPagerMeta(null);
         console.error('Failed to load history:', error);
         // 忽略 "invalid page_idx or session history not found" 错误，因为这是新会话的正常情况
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        if (sessionIdRef.current === sessionId && !errorMessage.includes('invalid page_idx or session history not found')) {
-          clearMessages();
-          addMessage({
-            id: `history-load-failed-${Date.now()}`,
-            role: 'system',
-            content: t('sessions.errors.restoreFailed', { sessionId }),
-            timestamp: new Date().toISOString(),
-          });
-        }
+        // Missing or expired history is an empty conversation, not a user-facing error.
+        if (sessionIdRef.current === sessionId) clearMessages();
       }
     })();
   }, [
@@ -819,7 +918,82 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
   ]);
 
   // 新建会话：立即生成可用的 session_id，避免停留在 'new' 导致无法发送消息
+  useEffect(() => {
+    if (!sessionId || sessionId === 'new') return;
+    if (skipHistoryRestoreSessionRef.current === sessionId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(
+          `${getApiBase()}/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
+          { headers: { Authorization: `Bearer ${authSession.token}` } },
+        );
+        const payload = await response.json().catch(() => ({})) as {
+          messages?: Array<{ id: string; role: Message['role']; content: string; created_at: number }>;
+          detail?: string;
+        };
+        if (!response.ok) throw new Error(payload.detail || 'Unable to load this conversation.');
+        if (cancelled || sessionIdRef.current !== sessionId) return;
+        clearMessages();
+        for (const item of payload.messages || []) {
+          addMessage({
+            id: item.id,
+            role: item.role,
+            content: item.content,
+            timestamp: new Date(item.created_at * 1000).toISOString(),
+          });
+        }
+      } catch (error) {
+        if (!cancelled) console.error('Failed to load chat conversation:', error);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [addMessage, authSession.token, clearMessages, historyBootstrapKey, sessionId]);
+
+  useEffect(() => {
+    if (!sessionId || sessionId === 'new' || !authSession.token) return;
+    let cancelled = false;
+    const today = new Date();
+    const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const params = new URLSearchParams({ date: localDate, tz: timezone, sessionId });
+    void fetch(`${getApiBase()}/api/v1/agent/daily-briefing?${params}`, { headers: { Authorization: `Bearer ${authSession.token}` } })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => ({})) as { shown?: boolean; message?: { id: string; role: Message['role']; content: string; created_at: number } };
+        if (cancelled || !response.ok || !payload.shown || !payload.message) return;
+        addMessage({ id: payload.message.id, role: payload.message.role, content: payload.message.content, timestamp: new Date(payload.message.created_at * 1000).toISOString() });
+      })
+      .catch((error) => console.warn('Daily briefing unavailable:', error));
+    return () => { cancelled = true; };
+  }, [addMessage, authSession.token, sessionId]);
+
   const handleNewSession = useCallback(async () => {
+    clearMessages();
+    clearTodos();
+    setProcessing(false);
+    setThinking(false);
+    const cleanSessionId = generateSessionId() || `sess_${Date.now()}`;
+    skipHistoryRestoreSessionRef.current = cleanSessionId;
+    setSessionId(cleanSessionId);
+    setCurrentSession(null);
+    storeSessionId(cleanSessionId, userSessionStorageKey);
+    try {
+      await fetch(`${getApiBase()}/api/v1/chat/sessions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authSession.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: cleanSessionId }),
+      });
+    } catch (error) {
+      console.error('Failed to create conversation:', error);
+    }
+    setNewSessionToastVisible(true);
+    clearNewSessionToastTimer();
+    newSessionToastTimerRef.current = window.setTimeout(() => {
+      setNewSessionToastVisible(false);
+      newSessionToastTimerRef.current = null;
+    }, 2000);
+    return;
+
     disposeInFlightHistoryHandles();
     setHistoryPagerMeta(null);
     setHistoryLoadingMore(false);
@@ -833,10 +1007,7 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
       const payload = await request<{ session_id?: string }>('session.create', {
         session_id: newSid,
       });
-      const createdSid =
-        typeof payload?.session_id === 'string' && payload.session_id
-          ? payload.session_id
-          : newSid;
+      const createdSid: string = String(payload?.session_id || newSid || `sess_${Date.now()}`);
       setSessionId(createdSid);
       setCurrentSession(null);
       storeSessionId(createdSid, userSessionStorageKey);
@@ -881,10 +1052,149 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
     void switchMode(sessionId, mode);
   }, [sessionId, switchMode]);
 
-  const handleSendMessage = useCallback((content: string) => {
+  const handleSendMessage = useCallback(async (content: string) => {
+    let cleanSessionId = sessionId;
+    if (!cleanSessionId || cleanSessionId === 'new') {
+      cleanSessionId = generateSessionId();
+      skipHistoryRestoreSessionRef.current = cleanSessionId;
+      setSessionId(cleanSessionId);
+      setCurrentSession(null);
+      storeSessionId(cleanSessionId, userSessionStorageKey);
+    }
+    const optimisticId = `pending-${Date.now()}`;
+    addMessage({ id: optimisticId, role: 'user', content, timestamp: new Date().toISOString() });
+    setProcessing(true);
+    setThinking(true);
+    try {
+      const response = await fetch(`${getApiBase()}/api/v1/chat/respond`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authSession.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: cleanSessionId, content }),
+      });
+      const payload = await response.json().catch(() => ({})) as {
+        assistantMessage?: { id: string; role: Message['role']; content: string; created_at: number };
+        detail?: string;
+        error?: string;
+      };
+      if (!response.ok || !payload.assistantMessage) {
+        throw new Error(payload.detail || payload.error || 'The chat model could not answer.');
+      }
+      const reply = payload.assistantMessage;
+      addMessage({
+        id: reply.id,
+        role: 'assistant',
+        content: reply.content,
+        timestamp: new Date(reply.created_at * 1000).toISOString(),
+      });
+    } catch (reason) {
+      addMessage({
+        id: `chat-error-${Date.now()}`,
+        role: 'system',
+        content: reason instanceof Error ? reason.message : 'The chat model could not answer.',
+        timestamp: new Date().toISOString(),
+      });
+    } finally {
+      setThinking(false);
+      setProcessing(false);
+    }
+    return;
+
+    // A first message must work even when no legacy WebSocket chat session has
+    // been created yet. The model API is HTTP-based, so establish the local
+    // session immediately and register it with the legacy session service on a
+    // best-effort basis instead of silently discarding the user's prompt.
+    let activeSessionId = sessionId;
+    if (!activeSessionId || activeSessionId === 'new') {
+      activeSessionId = generateSessionId();
+      skipHistoryRestoreSessionRef.current = activeSessionId;
+      setSessionId(activeSessionId);
+      setCurrentSession(null);
+      storeSessionId(activeSessionId, userSessionStorageKey);
+      void request('session.create', { session_id: activeSessionId }).catch((error) => {
+        console.warn('Chat session registration deferred:', error);
+      });
+    }
+    const now = new Date().toISOString();
+    const userMessage: Message = { id: `user-${Date.now()}`, role: 'user', content, timestamp: now };
+    addMessage(userMessage);
+    setProcessing(true);
+    setThinking(true);
+    try {
+      const response = await fetch(`${getApiBase()}/api/v1/agent/chat`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authSession.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [...messages, userMessage]
+            .filter((item) => item.role === 'user' || item.role === 'assistant' || item.role === 'system')
+            .slice(-30)
+            .map((item) => ({ role: item.role, content: item.content })),
+        }),
+      });
+      const isJson = response.headers.get('content-type')?.includes('application/json');
+      let payload: { content?: string; detail?: string; error?: string };
+      // The current production gateway rejects unknown HTTP paths with a
+      // non-JSON WebSocket-origin response. Treat every non-JSON response as
+      // an unavailable REST endpoint and use the authenticated RPC handler.
+      if (!isJson || response.status === 404 || response.status === 405) {
+        payload = await request<{ content?: string }>('agent.chat', {
+          messages: [...messages, userMessage]
+            .filter((item) => item.role === 'user' || item.role === 'assistant' || item.role === 'system')
+            .slice(-30)
+            .map((item) => ({ role: item.role, content: item.content })),
+        }, { timeoutMs: 70000 });
+      } else {
+        payload = isJson ? await response.json().catch(() => ({})) : {};
+        if (!response.ok) throw new Error(payload.detail || payload.error || 'The chat model could not answer.');
+      }
+      addMessage({ id: `assistant-${Date.now()}`, role: 'assistant', content: String(payload.content || ''), timestamp: new Date().toISOString() });
+    } catch (reason) {
+      addMessage({ id: `chat-error-${Date.now()}`, role: 'system', content: reason instanceof Error ? String((reason as Error).message) : 'The chat model could not answer.', timestamp: new Date().toISOString() });
+    } finally {
+      setThinking(false);
+      setProcessing(false);
+    }
+  }, [addMessage, authSession.token, messages, request, sessionId, setCurrentSession, setProcessing, setThinking, userSessionStorageKey]);
+
+  const handleEditMessage = useCallback(async (message: Message, content: string) => {
     if (!sessionId || sessionId === 'new') return;
-    void sendMessage(content, sessionId);
-  }, [sendMessage, sessionId]);
+    await request('history.edit', {
+      session_id: sessionId,
+      user_id: authSession.user.id,
+      message_id: message.id,
+      timestamp: message.timestamp,
+      content,
+      role: message.role,
+      original_content: message.content,
+    });
+    updateMessage(message.id, { content });
+  }, [authSession.user.id, request, sessionId, updateMessage]);
+
+  const handleDeleteMessage = useCallback(async (message: Message) => {
+    if (!sessionId || sessionId === 'new') return;
+    await request('history.delete', {
+      session_id: sessionId,
+      user_id: authSession.user.id,
+      message_id: message.id,
+      timestamp: message.timestamp,
+      role: message.role,
+      original_content: message.content,
+    });
+    removeMessage(message.id);
+  }, [authSession.user.id, removeMessage, request, sessionId]);
+
+  const handleClearChat = useCallback(async () => {
+    if (!sessionId || sessionId === 'new') return;
+    if (!window.confirm('Clear this entire chat? This cannot be undone.')) return;
+    const response = await fetch(`${getApiBase()}/api/v1/chat/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${authSession.token}` },
+    });
+    if (!response.ok) throw new Error('Unable to clear this conversation.');
+    clearMessages();
+    return;
+    await request('history.clear', { session_id: sessionId, user_id: authSession.user.id });
+    clearMessages();
+  }, [authSession.user.id, clearMessages, request, sessionId]);
 
   const handleInterrupt = useCallback((newInput?: string) => {
     if (!sessionId || sessionId === 'new') return;
@@ -1047,9 +1357,12 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
 
   const handleNavigate = useCallback((nav: MainNavKey) => {
     setActiveNav(nav);
-    if (nav === 'skills') setHasVisitedSkills(true);
-    if (nav === 'channels') setHasVisitedChannels(true);
   }, []);
+
+  // Retained temporarily for in-flight chat/session compatibility while the
+  // slim backend replaces the remaining legacy transport methods.
+  void validateModelConfig;
+  void saveConfigAndRestart;
 
   const heartbeatToastPreviewRaw = heartbeatToastMessage.replace(/\s+/g, ' ').trim();
   const heartbeatToastPreview = heartbeatToastPreviewRaw.length > 120
@@ -1071,23 +1384,17 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
         </div>
 
         <div className="topbar-actions">
+          <NotificationCenter />
+          <Dialer disabled={!isConnected} />
           {/* 连接状态 */}
-          <div className="pill">
-            <span className={`statusDot ${isConnected ? 'ok' : ''}`} />
-            <span className="mono text-sm">
-              {isConnected ? t('connection.connected') : t('connection.disconnected')}
-            </span>
-          </div>
-
           {/* 主题切换 */}
-          <ThemeToggle />
-
           <div className="user-menu" title={authSession.user.email}>
             <span className="user-menu__name">{authSession.user.displayName || authSession.user.email}</span>
             <button type="button" className="user-menu__logout" onClick={onSignOut}>
               Sign out
             </button>
           </div>
+          <TeamUp currentUserId={authSession.user.id} disabled={!isConnected} />
         </div>
       </header>
 
@@ -1095,24 +1402,21 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
       <SessionSidebar
         activeNav={activeNav}
         onNavigate={handleNavigate}
-        sessionId={sessionId}
-        appVersion={typeof serverConfig?.app_version === 'string' ? serverConfig.app_version : '0.1.7'}
+        authToken={authSession.token}
+        currentSessionId={sessionId}
+        onNewChat={handleNewSession}
+        onOpenChat={handleRestoreSession}
+        footerControls={<>
+          <div className="pill">
+            <span className={`statusDot ${isConnected ? 'ok' : ''}`} />
+            <span className="mono text-sm">{isConnected ? t('connection.connected') : t('connection.disconnected')}</span>
+          </div>
+          <ThemeToggle />
+        </>}
       />
 
       {/* Main Content */}
-      <main className="content">
-        {configError && (
-          <div className="card mb-4">
-            <div className="text-sm text-text-muted">
-              {configError}. {t('app.configErrorHint')}
-              <span className="mono"> python -m tests.web_gateway_jiuwenclaw_integration </span>
-              {t('app.configErrorDefault')}
-              <span className="mono"> jiuwenclaw/web/.env.local </span>
-              {t('app.configErrorEnv')} <span className="mono">VITE_API_BASE</span> {t('common.and')} <span className="mono">VITE_WS_BASE</span>.
-            </div>
-          </div>
-        )}
-
+      <main className={`content${activeNav === 'chat' && !activeFeature ? ' content--chat' : ''}`}>
         {activeNav === 'chat' && (
           <>
             {activeFeature ? (
@@ -1125,12 +1429,16 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
                   <div className="flex-1 min-h-0">
                     <ChatPanel
+                      sessionKey={sessionId}
                       onSendMessage={handleSendMessage}
                       onInterrupt={handleInterrupt}
                       onSwitchMode={handleSwitchMode}
                       isProcessing={isProcessing}
                       onNewSession={handleNewSession}
                       onUserAnswer={handleUserAnswer}
+                      onEditMessage={handleEditMessage}
+                      onDeleteMessage={handleDeleteMessage}
+                      onClearChat={handleClearChat}
                       historyPager={
                         historyPagerMeta
                           ? {
@@ -1160,80 +1468,14 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
             )}
           </>
         )}
-        {activeNav === 'agents' && (
+        {activeNav !== 'chat' && (
           <div className="app-section">
-            <AgentPanel sessionId={sessionId} />
-          </div>
-        )}
-        {activeNav === 'sessions' && (
-          <div className="app-section">
-            <SessionsPanel
-              currentSessionId={sessionId}
-              isConnected={isConnected}
-              isProcessing={isProcessing}
-              onRestoreSession={handleRestoreSession}
-            />
-          </div>
-        )}
-        {activeNav === 'heartbeat' && (
-          <div className="app-section">
-            <HeartbeatPanel />
-          </div>
-        )}
-        {activeNav === 'cron' && (
-          <div className="app-section">
-            <CronPanel sessionId={sessionId} />
-          </div>
-        )}
-        {activeNav === 'configpanel' && (
-          <div className="app-section">
-            <ConfigPanel
-              config={serverConfig}
-              isConnected={isConnected}
-              onSaveConfig={saveConfigAndRestart}
-              onValidateModel={validateModelConfig}
-              initialExpandGroupTag={configInitialExpandGroup}
-            />
-          </div>
-        )}
-        {activeNav === 'browserpanel' && (
-          <div className="app-section">
-            <BrowserPanel isConnected={isConnected} request={request} />
-          </div>
-        )}
-        {FEATURE_APP_UPDATER_UI && activeNav === 'updatepanel' && (
-          <div className="app-section">
-            <UpdatePanel isConnected={isConnected} request={request} />
-          </div>
-        )}
-
-        {hasVisitedSkills && (
-          <div className={`app-section ${activeNav === 'skills' ? '' : 'is-hidden'}`}>
-            <SkillPanel
-              sessionId={sessionId}
-              onNavigateToConfig={() => {
-                setConfigInitialExpandGroup('third_party_api');
-                setActiveNav('configpanel');
-              }}
-            />
-          </div>
-        )}
-        {hasVisitedChannels && (
-          <div className={`app-section ${activeNav === 'channels' ? '' : 'is-hidden'}`}>
-            <ChannelsPanel isConnected={isConnected} />
+            <AgentSettings section={activeNav.replace('settings-', '') as AgentSettingsSection} />
           </div>
         )}
       </main>
 
       {/* 连接状态提示 */}
-      {!isConnected && (
-        <div className="app-toast-wrapper app-toast-wrapper--top">
-          <div className="app-connection-toast animate-rise">
-            {serverConfig ? t('connection.connecting') : t('connection.loadingConfig')}
-          </div>
-        </div>
-      )}
-
       {/* 新建会话提示 */}
       {newSessionToastVisible && (
         <div className="app-toast-wrapper app-toast-wrapper--top-center">
@@ -1333,11 +1575,17 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
 }
 
 function App() {
+  const publicPath = window.location.pathname.replace(/\/+$/, '') || '/';
+  const publicPage = publicPath === '/about' ? 'about' : publicPath === '/privacy' ? 'privacy' : publicPath === '/terms' ? 'terms' : null;
   const [authSession, setAuthSession] = useState<AuthSession | null>(() => readStoredAuthSession());
+  const [authValidated, setAuthValidated] = useState(() => !readStoredAuthSession());
+  const [localAuthLoading, setLocalAuthLoading] = useState(() => LOCAL_AUTH_BYPASS && !readStoredAuthSession());
 
   const handleAuthenticated = useCallback((session: AuthSession) => {
+    resetFeatureMirrorQueues();
     storeAuthSession(session);
     setAuthSession(session);
+    setAuthValidated(true);
   }, []);
 
   const handleSignOut = useCallback(() => {
@@ -1347,14 +1595,71 @@ function App() {
         console.warn('Sign out request failed:', error);
       });
     }
+    resetFeatureMirrorQueues();
     storeAuthSession(null);
     setAuthSession(null);
+    setAuthValidated(true);
   }, [authSession?.token]);
+
+  useEffect(() => {
+    if (!authSession?.token) {
+      setAuthValidated(true);
+      return;
+    }
+    let cancelled = false;
+    setAuthValidated(false);
+    void webRequest<{ user?: AuthUser | null }>('auth.me', { auth_token: authSession.token })
+      .then((payload) => {
+        if (cancelled) return;
+        if (!payload?.user || payload.user.id !== authSession.user.id) {
+          storeAuthSession(null);
+          setAuthSession(null);
+        }
+      })
+      .catch(() => {
+        // A temporary network failure is handled by the normal reconnect UI;
+        // only an authoritative empty auth.me response clears the session.
+      })
+      .finally(() => {
+        if (!cancelled) setAuthValidated(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authSession?.token, authSession?.user.id]);
+
+  useEffect(() => {
+    if (!LOCAL_AUTH_BYPASS || authSession) {
+      setLocalAuthLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLocalAuthLoading(true);
+    void createLocalAuthSession()
+      .then((session) => {
+        if (!cancelled) handleAuthenticated(session);
+      })
+      .catch((error) => {
+        console.error('Local authentication bypass failed:', error);
+      })
+      .finally(() => {
+        if (!cancelled) setLocalAuthLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authSession, handleAuthenticated]);
 
   return (
     <ErrorBoundary>
-      {authSession ? (
+      {publicPage ? (
+        <PublicPage kind={publicPage} />
+      ) : !authValidated ? (
+        <div className="auth-page" aria-label="Checking session" />
+      ) : authSession ? (
         <AppContent authSession={authSession} onSignOut={handleSignOut} />
+      ) : localAuthLoading ? (
+        <div className="auth-page" aria-label="Opening local workspace" />
       ) : (
         <AuthScreen onAuthenticated={handleAuthenticated} />
       )}

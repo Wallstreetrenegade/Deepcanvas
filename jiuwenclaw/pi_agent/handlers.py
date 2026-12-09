@@ -1,7 +1,7 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
 """RPC handlers for silent frontend->backend feature state mirroring.
 
-The frontend feature stores (Kanban, CRM, Project Flow, Social Station)
+The frontend feature stores (Kanban, CRM, and Project Flow)
 subscribe to their own mutations and quietly call ``pi.state.sync`` to
 push the latest snapshot to the backend. The main Jiuween agent's
 feature tools then read those mirrored snapshots when the user asks
@@ -25,16 +25,11 @@ logger = logging.getLogger(__name__)
 _ALLOWED_FEATURES = frozenset({
     "kanban",
     "crm",
-    "email",
     "project_flow",
-    "social_posts",
-    "social_station",
-    "creative_studio",
     "lead_gen",
-    "app_builder",
-    "social_larry",
     "storage",
     "video_meeting",
+    "notifications",
 })
 
 
@@ -73,7 +68,23 @@ def register_pi_handlers(channel: Any) -> None:
             logger.exception("[pi.state.sync] %s", exc)
             await channel.send_response(ws, req_id, ok=False, error=str(exc), code="INTERNAL_ERROR")
 
+    async def _crm_delete(ws, req_id, params, session_id):  # noqa: ANN001, ARG001
+        try:
+            if not isinstance(params, dict) or not isinstance(params.get("leadIds"), list):
+                await channel.send_response(ws, req_id, ok=False, error="leadIds must be an array", code="BAD_REQUEST")
+                return
+            deleted_at = str(params.get("deletedAt") or "").strip()
+            if not deleted_at:
+                await channel.send_response(ws, req_id, ok=False, error="deletedAt is required", code="BAD_REQUEST")
+                return
+            deleted = pi_state.delete_crm_leads(params["leadIds"], deleted_at)
+            await channel.send_response(ws, req_id, ok=True, payload={"deletedCount": deleted})
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("[pi.state.crm.delete] %s", exc)
+            await channel.send_response(ws, req_id, ok=False, error=str(exc), code="INTERNAL_ERROR")
+
     channel.register_method("pi.state.get", _pi_state_get)
     channel.register_method("pi.state.sync", _pi_state_sync)
+    channel.register_method("pi.state.crm.delete", _crm_delete)
 
     logger.info("[pi_agent] registered pi.state.* RPC methods")

@@ -3,7 +3,7 @@
 
 The PI Agent is **not** a separate chat. It is a set of capabilities the
 main Jiuween chat agent uses to stay fully aware of the feature
-workspaces (Kanban, CRM, Project Flow, Social Station, Creative Studio).
+workspaces (Storage, Kanban, CRM, Lead Gen, Video Meeting, and Project Flow).
 
 Two things live in this package:
 

@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLeadGenStore } from '../../stores/leadGenStore';
 import './LeadGenWorkspace.css';
 
 export function LeadGenWorkspace({ onExit }: { onExit: () => void }) {
+  const hydrate = useLeadGenStore((state) => state.hydrate);
   const prospects = useLeadGenStore((state) => state.prospects);
   const campaigns = useLeadGenStore((state) => state.campaigns);
   const searchQuery = useLeadGenStore((state) => state.searchQuery);
@@ -21,6 +22,10 @@ export function LeadGenWorkspace({ onExit }: { onExit: () => void }) {
   const [leadDraft, setLeadDraft] = useState({ name: '', company: '', role: '', email: '', source: 'Manual' });
   const [campaignDraft, setCampaignDraft] = useState({ name: '', audience: '', offer: '', channel: 'Email' });
   const [noteDraft, setNoteDraft] = useState('');
+
+  useEffect(() => {
+    void hydrate();
+  }, [hydrate]);
 
   const filteredProspects = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
