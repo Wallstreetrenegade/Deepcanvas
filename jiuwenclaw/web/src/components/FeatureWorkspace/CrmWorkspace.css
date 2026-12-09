@@ -1596,6 +1596,16 @@
 .feature-crm__sms-bubble.is-outbound { align-self: flex-end; border-color: rgba(39, 201, 193, 0.32); border-radius: 0.85rem 0.85rem 0.2rem 0.85rem; background: linear-gradient(135deg, rgba(13, 97, 94, 0.96), rgba(16, 73, 75, 0.98)); }
 .feature-crm__sms-bubble p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.84rem; line-height: 1.45; }
 .feature-crm__sms-bubble footer { margin-top: 0.42rem; color: rgba(213, 225, 230, 0.62); font-size: 0.63rem; text-transform: capitalize; }
+.feature-crm__sms-templates { display: flex; align-items: end; gap: 0.5rem; padding: 0.75rem 1rem 0; border-top: 1px solid rgba(132, 148, 166, 0.13); }
+.feature-crm__sms-templates label { display: grid; flex: 1; gap: 0.3rem; }
+.feature-crm__sms-templates label > span { color: var(--app-text-secondary); font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.feature-crm__sms-templates select,
+.feature-crm__sms-template-editor input,
+.feature-crm__sms-template-editor textarea { width: 100%; box-sizing: border-box; border: 1px solid rgba(132, 148, 166, 0.2); border-radius: 0.45rem; background: rgba(3, 7, 10, 0.88); color: var(--app-text-primary); padding: 0.58rem 0.65rem; font: inherit; }
+.feature-crm__sms-template-editor { display: grid; gap: 0.5rem; margin: 0.65rem 1rem 0; padding: 0.75rem; border: 1px solid rgba(39, 201, 193, 0.22); border-radius: 0.6rem; background: rgba(15, 24, 29, 0.78); }
+.feature-crm__sms-template-editor textarea { resize: vertical; }
+.feature-crm__sms-template-editor > div { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; }
+.feature-crm__sms-template-editor > div > span { margin-right: auto; color: var(--app-text-secondary); font-size: 0.68rem; }
 .feature-crm__sms-compose { display: grid; gap: 0.55rem; padding: 0.8rem 1rem; border-top: 1px solid rgba(132, 148, 166, 0.13); background: rgba(10, 15, 19, 0.96); }
 .feature-crm__sms-compose textarea { width: 100%; box-sizing: border-box; resize: vertical; border: 1px solid rgba(39, 201, 193, 0.26); border-radius: 0.45rem; background: rgba(3, 7, 10, 0.92); color: var(--app-text-primary); padding: 0.72rem; font: inherit; }
 .feature-crm__sms-compose > div > span { color: var(--app-text-secondary); font-size: 0.68rem; }
@@ -1605,7 +1615,11 @@
 
 :root[data-theme="light"] .feature-crm__sms-workspace { background: linear-gradient(180deg, rgba(250, 253, 253, 0.99), rgba(241, 246, 247, 0.99)); }
 :root[data-theme="light"] .feature-crm__sms-line select,
-:root[data-theme="light"] .feature-crm__sms-compose textarea { background: #fff; }
+:root[data-theme="light"] .feature-crm__sms-compose textarea,
+:root[data-theme="light"] .feature-crm__sms-templates select,
+:root[data-theme="light"] .feature-crm__sms-template-editor input,
+:root[data-theme="light"] .feature-crm__sms-template-editor textarea { background: #fff; }
+:root[data-theme="light"] .feature-crm__sms-template-editor { background: rgba(235, 245, 248, 0.9); }
 :root[data-theme="light"] .feature-crm__sms-bubble { background: #fff; }
 
 @media (max-width: 700px) {
@@ -1613,6 +1627,7 @@
   .feature-crm__sms-line { align-items: stretch; flex-direction: column; }
   .feature-crm__sms-line label { align-items: stretch; flex-direction: column; }
   .feature-crm__sms-line select { min-width: 0; width: 100%; }
+  .feature-crm__sms-templates { align-items: stretch; flex-direction: column; }
   .feature-crm__sms-bubble { max-width: 88%; }
 }
 

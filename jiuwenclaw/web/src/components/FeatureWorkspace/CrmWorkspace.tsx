@@ -184,6 +184,15 @@ interface SmsMessage {
 }
 interface SmsMessagesResponse { phoneNumber: string; messages: SmsMessage[] }
 
+function currentAgentName(): string {
+  try {
+    const session = JSON.parse(window.localStorage.getItem('exclaw_auth_session') || '{}') as { user?: { displayName?: string; email?: string } };
+    return session.user?.displayName?.trim() || session.user?.email?.split('@')[0] || 'your account manager';
+  } catch {
+    return 'your account manager';
+  }
+}
+
 export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
   const composeForRecipients = (recipients: string[]) => { window.location.href = `mailto:${recipients.join(',')}`; };
   const {
@@ -191,6 +200,7 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
     leads,
     powerDialerLeadIds,
     formQuestions,
+    smsTemplates,
     stageOptions,
     stageColors,
     favoriteStages,
@@ -231,6 +241,9 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
     addFormQuestion,
     deleteFormQuestion,
     resetFormQuestions,
+    addSmsTemplate,
+    updateSmsTemplate,
+    deleteSmsTemplate,
     deleteLead,
     deleteLeads,
     addLeadToPowerDialer,
@@ -257,6 +270,10 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
   const [smsDraft, setSmsDraft] = useState('');
   const [smsBusy, setSmsBusy] = useState(false);
   const [smsMessage, setSmsMessage] = useState('');
+  const [smsTemplateId, setSmsTemplateId] = useState('');
+  const [smsTemplateEditorOpen, setSmsTemplateEditorOpen] = useState(false);
+  const [smsTemplateName, setSmsTemplateName] = useState('');
+  const [smsTemplateBody, setSmsTemplateBody] = useState('');
   const [formAnswerDraft, setFormAnswerDraft] = useState<Record<string, string>>({});
   const [formCustomizeOpen, setFormCustomizeOpen] = useState(false);
   const [formSaveMessage, setFormSaveMessage] = useState('');
@@ -504,7 +521,7 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
     window.setTimeout(() => setFollowUpStatus(''), 5000);
   };
 
-  const loadSmsThread = async (quiet = false) => {
+  const loadSmsThread = async (quiet = false, requestedSender = smsFromNumber) => {
     if (!selectedLead?.phone.trim()) {
       setSmsMessages([]);
       setSmsMessage('Add a phone number to this lead before messaging.');
@@ -514,7 +531,7 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
     try {
       const state = await webRequest<SmsStateResponse>('communications.ringcentral.sms.state');
       setSmsState(state);
-      const sender = smsFromNumber || state.defaultSender || state.senderNumbers[0]?.phoneNumber || '';
+      const sender = requestedSender || state.defaultSender || state.senderNumbers[0]?.phoneNumber || '';
       setSmsFromNumber(sender);
       if (!state.connected) {
         setSmsMessages([]);
@@ -523,10 +540,10 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
       }
       if (!state.smsAvailable) {
         setSmsMessages([]);
-        setSmsMessage('This RingCentral extension does not have an SMS-enabled number.');
+        setSmsMessage('RingCentral has not enabled SMS on this phone number yet. In the RingCentral Admin Portal, complete Business SMS / TCR registration and assign this number to the approved campaign, then click Refresh.');
         return;
       }
-      const thread = await webRequest<SmsMessagesResponse>('communications.ringcentral.sms.messages', { phoneNumber: selectedLead.phone });
+      const thread = await webRequest<SmsMessagesResponse>('communications.ringcentral.sms.messages', { phoneNumber: selectedLead.phone, fromNumber: sender });
       setSmsMessages(thread.messages);
       setSmsMessage('');
     } catch (error) {
@@ -534,6 +551,47 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
     } finally {
       if (!quiet) setSmsBusy(false);
     }
+  };
+
+  const applySmsTemplate = (templateId: string) => {
+    setSmsTemplateId(templateId);
+    const template = smsTemplates.find((item) => item.id === templateId);
+    if (!template || !selectedLead) return;
+    const firstName = selectedLead.name.trim().split(/\s+/)[0] || selectedLead.name;
+    const appointment = followUpAt ? new Date(followUpAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '[appointment time]';
+    const replacements: Record<string, string> = {
+      first_name: firstName,
+      name: selectedLead.name,
+      lead_name: selectedLead.leadName || selectedLead.company || 'our team',
+      company: selectedLead.company || selectedLead.leadName || 'our team',
+      agent_name: currentAgentName(),
+      appointment_time: appointment,
+    };
+    setSmsDraft(Object.entries(replacements).reduce(
+      (message, [key, value]) => message.split(`{${key}}`).join(value), template.body
+    ));
+  };
+
+  const startNewSmsTemplate = () => {
+    setSmsTemplateId('');
+    setSmsTemplateName('');
+    setSmsTemplateBody('');
+    setSmsTemplateEditorOpen(true);
+  };
+
+  const editSmsTemplate = () => {
+    const template = smsTemplates.find((item) => item.id === smsTemplateId);
+    if (!template) return;
+    setSmsTemplateName(template.name);
+    setSmsTemplateBody(template.body);
+    setSmsTemplateEditorOpen(true);
+  };
+
+  const saveSmsTemplate = () => {
+    if (!smsTemplateName.trim() || !smsTemplateBody.trim()) return;
+    if (smsTemplateId) updateSmsTemplate(smsTemplateId, smsTemplateName, smsTemplateBody);
+    else addSmsTemplate(smsTemplateName, smsTemplateBody);
+    setSmsTemplateEditorOpen(false);
   };
 
   const sendSmsMessage = async () => {
@@ -642,9 +700,9 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
   useEffect(() => {
     if (drawerTab !== 'messages' || !selectedLead) return;
     void loadSmsThread();
-    const timer = window.setInterval(() => { void loadSmsThread(true); }, 15000);
+    const timer = window.setInterval(() => { void loadSmsThread(true, smsFromNumber); }, 15000);
     return () => window.clearInterval(timer);
-  }, [drawerTab, selectedLead?.id, selectedLead?.phone]);
+  }, [drawerTab, selectedLead?.id, selectedLead?.phone, smsFromNumber]);
 
   useEffect(() => {
     setSelectedLeadIds((current) => current.filter((leadId) => leads.some((lead) => lead.id === leadId)));
@@ -1966,7 +2024,7 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
                 </header>
                 <div className="feature-crm__sms-line">
                   <label><span>Send from</span>
-                    <select value={smsFromNumber} onChange={(event) => setSmsFromNumber(event.target.value)} disabled={!smsState.smsAvailable}>
+                    <select value={smsFromNumber} onChange={(event) => { setSmsFromNumber(event.target.value); void loadSmsThread(false, event.target.value); }} disabled={!smsState.smsAvailable}>
                       {smsState.senderNumbers.map((number) => <option key={number.phoneNumber} value={number.phoneNumber}>{number.label} · {number.phoneNumber}</option>)}
                     </select>
                   </label>
@@ -1985,6 +2043,29 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
                     </article>
                   ))}
                 </div>
+                <div className="feature-crm__sms-templates">
+                  <label>
+                    <span>Reusable message</span>
+                    <select value={smsTemplateId} onChange={(event) => applySmsTemplate(event.target.value)}>
+                      <option value="">Choose a template</option>
+                      {smsTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+                    </select>
+                  </label>
+                  <button type="button" className="feature-crm__bulk-button" onClick={startNewSmsTemplate}>New template</button>
+                  <button type="button" className="feature-crm__bulk-button" disabled={!smsTemplateId} onClick={editSmsTemplate}>Edit</button>
+                </div>
+                {smsTemplateEditorOpen ? (
+                  <div className="feature-crm__sms-template-editor">
+                    <input value={smsTemplateName} onChange={(event) => setSmsTemplateName(event.target.value)} placeholder="Template name" maxLength={80} />
+                    <textarea value={smsTemplateBody} onChange={(event) => setSmsTemplateBody(event.target.value)} placeholder="Template message. Use {first_name}, {name}, {agent_name}, {lead_name}, or {appointment_time}." rows={3} />
+                    <div>
+                      <span>Shared with this CRM team</span>
+                      {smsTemplateId ? <button type="button" className="feature-crm__danger" onClick={() => { deleteSmsTemplate(smsTemplateId); setSmsTemplateId(''); setSmsTemplateEditorOpen(false); }}>Delete</button> : null}
+                      <button type="button" className="feature-crm__bulk-button" onClick={() => setSmsTemplateEditorOpen(false)}>Cancel</button>
+                      <button type="button" className="feature-crm__primary feature-crm__primary--auto" disabled={!smsTemplateName.trim() || !smsTemplateBody.trim()} onClick={saveSmsTemplate}>Save template</button>
+                    </div>
+                  </div>
+                ) : null}
                 <div className="feature-crm__sms-compose">
                   <textarea value={smsDraft} onChange={(event) => setSmsDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendSmsMessage(); } }} placeholder={`Message ${selectedLead.name}`} rows={4} disabled={!smsState.smsAvailable || smsBusy} />
                   <div><span>{smsDraft.length} characters · Enter to send, Shift+Enter for a new line</span><button type="button" className="feature-crm__primary feature-crm__primary--auto" disabled={!smsDraft.trim() || !smsFromNumber || smsBusy} onClick={() => void sendSmsMessage()}><Send size={15} /> {smsBusy ? 'Sending...' : 'Send'}</button></div>

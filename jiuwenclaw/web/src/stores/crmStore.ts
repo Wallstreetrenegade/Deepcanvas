@@ -60,6 +60,12 @@ export interface CrmFormQuestion {
   prompt: string;
 }
 
+export interface CrmSmsTemplate {
+  id: string;
+  name: string;
+  body: string;
+}
+
 export interface CrmLead {
   id: string;
   name: string;
@@ -132,6 +138,7 @@ interface CrmSnapshot {
   leads: CrmLead[];
   powerDialerLeadIds: string[];
   formQuestions: CrmFormQuestion[];
+  smsTemplates: CrmSmsTemplate[];
   stageOptions: CrmLeadStage[];
   stageColors: Record<string, string>;
   favoriteStages: CrmLeadStage[];
@@ -184,6 +191,9 @@ interface CrmState extends CrmSnapshot {
   addFormQuestion: () => void;
   deleteFormQuestion: (questionId: string) => void;
   resetFormQuestions: () => void;
+  addSmsTemplate: (name: string, body: string) => void;
+  updateSmsTemplate: (templateId: string, name: string, body: string) => void;
+  deleteSmsTemplate: (templateId: string) => void;
   deleteLead: (leadId: string) => Promise<boolean>;
   deleteLeads: (leadIds: string[]) => Promise<number>;
   addLeadToPowerDialer: (leadId: string) => void;
@@ -301,6 +311,14 @@ export const DEFAULT_CRM_FORM_QUESTIONS: CrmFormQuestion[] = DEFAULT_FORM_PROMPT
   id: `call_profile_${String(index + 1).padStart(2, '0')}`,
   prompt,
 }));
+
+export const DEFAULT_CRM_SMS_TEMPLATES: CrmSmsTemplate[] = [
+  { id: 'sms_intro', name: 'New lead introduction', body: 'Hi {first_name}, this is {agent_name} from {lead_name}. I\u2019m following up about your request. Is now a good time to text? Reply STOP to opt out.' },
+  { id: 'sms_missed_call', name: 'Missed call', body: 'Hi {first_name}, this is {agent_name} from {lead_name}. I just tried to reach you. What time works best for a quick call?' },
+  { id: 'sms_follow_up', name: 'Follow-up', body: 'Hi {first_name}, I wanted to follow up on your request. Do you have a few minutes to connect today?' },
+  { id: 'sms_appointment', name: 'Appointment confirmation', body: 'Hi {first_name}, your appointment is confirmed for {appointment_time}. Reply YES to confirm or let me know if you need to reschedule.' },
+  { id: 'sms_reminder', name: 'Appointment reminder', body: 'Hi {first_name}, this is a reminder about your appointment at {appointment_time}. We look forward to speaking with you.' },
+];
 export const CRM_IMPORTABLE_FIELDS: Array<{ key: CrmImportableField; label: string }> = [
   { key: 'name', label: 'Name' },
   { key: 'leadName', label: 'Lead Name' },
@@ -570,6 +588,19 @@ function normalizeFormQuestions(value: unknown): CrmFormQuestion[] {
   return questions.length > 0 ? questions : DEFAULT_CRM_FORM_QUESTIONS.map((question) => ({ ...question }));
 }
 
+function normalizeSmsTemplates(value: unknown): CrmSmsTemplate[] {
+  if (!Array.isArray(value)) return DEFAULT_CRM_SMS_TEMPLATES.map((template) => ({ ...template }));
+  const templates = value.flatMap((template, index) => {
+    if (!template || typeof template !== 'object') return [];
+    const raw = template as Record<string, unknown>;
+    const name = cleanText(raw.name, 80);
+    const body = cleanText(raw.body, 5000);
+    if (!name || !body) return [];
+    return [{ id: cleanText(raw.id, 80) || makeId(`sms_${index}`), name, body }];
+  });
+  return templates.length > 0 ? templates : DEFAULT_CRM_SMS_TEMPLATES.map((template) => ({ ...template }));
+}
+
 function labelForCustomField(key: string): string {
   const labels: Record<string, string> = {
     lead_gen_batch: 'Lead Gen Batch',
@@ -622,6 +653,7 @@ function createDefaultSnapshot(): CrmSnapshot {
     leads: [],
     powerDialerLeadIds: [],
     formQuestions: DEFAULT_CRM_FORM_QUESTIONS.map((question) => ({ ...question })),
+    smsTemplates: DEFAULT_CRM_SMS_TEMPLATES.map((template) => ({ ...template })),
     stageOptions: [...CRM_STAGE_OPTIONS],
     stageColors: normalizeStageColors({}, CRM_STAGE_OPTIONS),
     favoriteStages: [],
@@ -695,6 +727,7 @@ function normalizeSnapshot(value: unknown, fallback: CrmSnapshot = createDefault
     leads,
     powerDialerLeadIds,
     formQuestions: normalizeFormQuestions(raw.formQuestions),
+    smsTemplates: normalizeSmsTemplates(raw.smsTemplates),
     stageOptions,
     stageColors,
     favoriteStages,
@@ -824,6 +857,7 @@ function crmMirrorPayload(snapshot: CrmSnapshot): Record<string, unknown> {
     leads: snapshot.leads,
     powerDialerLeadIds: snapshot.powerDialerLeadIds,
     formQuestions: snapshot.formQuestions,
+    smsTemplates: snapshot.smsTemplates,
     stageOptions: snapshot.stageOptions,
     stageColors: snapshot.stageColors,
     favoriteStages: snapshot.favoriteStages,
@@ -1657,6 +1691,35 @@ export const useCrmStore = create<CrmState>((set, get) => ({
       ...state,
       formQuestions: DEFAULT_CRM_FORM_QUESTIONS.map((question) => ({ ...question })),
     }));
+  },
+
+  addSmsTemplate: (name, body) => {
+    const cleanName = cleanText(name, 80);
+    const cleanBody = cleanText(body, 5000);
+    if (!cleanName || !cleanBody) return;
+    commitSnapshot(set, (state) => ({
+      ...state,
+      smsTemplates: [...state.smsTemplates, { id: makeId('sms_template'), name: cleanName, body: cleanBody }],
+    }), true, true);
+  },
+
+  updateSmsTemplate: (templateId, name, body) => {
+    const cleanName = cleanText(name, 80);
+    const cleanBody = cleanText(body, 5000);
+    if (!cleanName || !cleanBody) return;
+    commitSnapshot(set, (state) => ({
+      ...state,
+      smsTemplates: state.smsTemplates.map((template) =>
+        template.id === templateId ? { ...template, name: cleanName, body: cleanBody } : template
+      ),
+    }), true, true);
+  },
+
+  deleteSmsTemplate: (templateId) => {
+    commitSnapshot(set, (state) => ({
+      ...state,
+      smsTemplates: state.smsTemplates.filter((template) => template.id !== templateId),
+    }), true, true);
   },
 
   deleteLead: async (leadId) => {

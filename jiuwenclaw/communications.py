@@ -696,21 +696,39 @@ def ringcentral_sms_state() -> dict[str, Any]:
         connection = _ringcentral_connection(con, user["id"])
         if not connection:
             return {"connected": False, "provider": "ringcentral", "senderNumbers": []}
-        access, row = _ringcentral_access(con, user["id"])
-    numbers = _ringcentral_sms_numbers_for_token(access)
-    fallback = str(row["phone_number"] or "")
-    return {"connected": True, "provider": "ringcentral", "displayName": str(row["extension_name"] or "RingCentral"),
-            "senderNumbers": numbers, "defaultSender": numbers[0]["phoneNumber"] if numbers else fallback,
-            "smsAvailable": bool(numbers)}
+        managed = _ringcentral_team_lines(con, user["id"])
+        requested_lines = [str(item["phone_number"] or "") for item in managed] or [""]
+        numbers: list[dict[str, str]] = []
+        fallback = ""
+        display_name = "RingCentral"
+        for requested_line in requested_lines:
+            access, row = _ringcentral_access(con, user["id"], requested_line)
+            fallback = fallback or str(row["phone_number"] or requested_line or "")
+            display_name = str(row["extension_name"] or display_name)
+            available = _ringcentral_sms_numbers_for_token(access)
+            if requested_line:
+                available = [item for item in available if item["phoneNumber"] == requested_line]
+            numbers.extend(available)
+    unique = {item["phoneNumber"]: item for item in numbers}
+    choices = sorted(unique.values(), key=lambda item: item["phoneNumber"])
+    return {"connected": True, "provider": "ringcentral", "displayName": display_name,
+            "managed": bool(managed), "senderNumbers": choices,
+            "defaultSender": choices[0]["phoneNumber"] if choices else fallback,
+            "smsAvailable": bool(choices)}
 
 
 def ringcentral_sms_messages(params: dict[str, Any]) -> dict[str, Any]:
     user = auth.require_current_user()
     phone_number = _normalize_north_america_number(str(params.get("phoneNumber") or ""))
+    from_number_raw = str(params.get("fromNumber") or "").strip()
+    from_number = _normalize_north_america_number(from_number_raw) if from_number_raw else ""
     config = _require_ringcentral_config()
     with auth._connection() as con:  # noqa: SLF001
         _ensure_schema(con)
-        access, _connection = _ringcentral_access(con, user["id"])
+        access, _connection = _ringcentral_access(con, user["id"], from_number)
+    allowed = {item["phoneNumber"] for item in _ringcentral_sms_numbers_for_token(access)}
+    if from_number and from_number not in allowed:
+        raise auth.AuthError("Choose a RingCentral number enabled for SMS.", "SMS_SENDER_NOT_AVAILABLE")
     query = urllib.parse.urlencode({"messageType": "SMS", "phoneNumber": phone_number, "perPage": 100})
     payload = _ringcentral_request(
         f"{config['server']}/restapi/v1.0/account/~/extension/~/message-store?{query}", token=access
@@ -731,7 +749,7 @@ def ringcentral_sms_messages(params: dict[str, Any]) -> dict[str, Any]:
                          "createdAt": str(record.get("creationTime") or record.get("lastModifiedTime") or ""),
                          "attachments": record.get("attachments") if isinstance(record.get("attachments"), list) else []})
     messages.sort(key=lambda item: item["createdAt"])
-    return {"phoneNumber": phone_number, "messages": messages}
+    return {"phoneNumber": phone_number, "fromNumber": from_number, "messages": messages}
 
 
 def ringcentral_sms_send(params: dict[str, Any]) -> dict[str, Any]:
@@ -746,7 +764,7 @@ def ringcentral_sms_send(params: dict[str, Any]) -> dict[str, Any]:
     config = _require_ringcentral_config()
     with auth._connection() as con:  # noqa: SLF001
         _ensure_schema(con)
-        access, _connection = _ringcentral_access(con, user["id"])
+        access, _connection = _ringcentral_access(con, user["id"], from_number)
     allowed = {item["phoneNumber"] for item in _ringcentral_sms_numbers_for_token(access)}
     if from_number not in allowed:
         raise auth.AuthError("Choose a RingCentral number enabled for SMS.", "SMS_SENDER_NOT_AVAILABLE")
