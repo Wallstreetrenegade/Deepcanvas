@@ -99,7 +99,7 @@ def sync_qlabs_buyers() -> dict[str, int]:
             # only that team's empty shared state; never seed it from another
             # user's or company's CRM.
             empty_payload = {
-                "schemaVersion": 13,
+                "schemaVersion": 14,
                 "leads": [],
                 "powerDialerLeadIds": [],
                 "favoriteStages": [],

@@ -5,10 +5,9 @@ import { getApiBase } from '../utils/env';
 
 const STORAGE_KEY_PREFIX = 'deep_canvas_crm_v2';
 const VIEW_STORAGE_KEY_PREFIX = 'deep_canvas_crm_view_v1';
-// Version 13 clears the last generation of personal CRM view state. That
-// state could retain a search/source/batch filter while the UI's "All" control
-// appeared selected, making an intact shared lead list look empty.
-const CRM_STATE_VERSION = 13;
+// Version 14 adds Created Time as a core column and resets personal views once
+// so every user starts with the newest leads at the top.
+const CRM_STATE_VERSION = 14;
 
 export const CRM_MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 export const CRM_MAX_IMPORT_ROWS = 5000;
@@ -331,6 +330,7 @@ const DEFAULT_COLUMNS: CrmColumn[] = [
   { key: 'phone', label: 'Phone', kind: 'core', visible: true },
   { key: 'address', label: 'Address', kind: 'core', visible: true },
   { key: 'stage', label: 'Stage', kind: 'core', visible: true },
+  { key: 'createdAt', label: 'Created Time', kind: 'core', visible: true },
   { key: 'owner', label: 'Owner', kind: 'core', visible: true },
   { key: 'source', label: 'Source', kind: 'core', visible: true },
   { key: 'score', label: 'Score', kind: 'core', visible: true },
@@ -635,7 +635,7 @@ function createDefaultSnapshot(): CrmSnapshot {
     batchFilter: 'all',
     viewPreset: 'all',
     density: 'compact',
-    sortKey: '',
+    sortKey: 'createdAt',
     sortDirection: 'desc',
     detailLeadId: null,
     lastSavedAt: timestamp,

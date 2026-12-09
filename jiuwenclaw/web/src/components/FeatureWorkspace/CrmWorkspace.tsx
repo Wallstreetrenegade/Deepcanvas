@@ -50,7 +50,7 @@ const EMPTY_LEAD_DRAFT: CreateLeadInput = {
 const CRM_COLUMN_WIDTHS_STORAGE_KEY = 'deepcanvas.crm.column-widths.v1';
 const CRM_DEFAULT_COLUMN_WIDTHS: Record<string, number> = {
   name: 152, leadName: 152, company: 120, email: 184, phone: 136,
-  address: 160, stage: 132, owner: 112, source: 108,
+  address: 160, stage: 132, createdAt: 132, owner: 112, source: 108,
   score: 68, nextAction: 176, lastContactAt: 120, updatedAt: 120,
   opm: 112, saleAmount: 112,
 };
@@ -83,7 +83,10 @@ function formatColumnValue(lead: CrmLead, key: string): string {
   const value = getLeadFieldValue(lead, key);
   if ((key === 'saleAmount' || key === 'opm') && typeof value === 'number') return formatCurrency(value);
   if (typeof value === 'number') return String(value);
-  if (key === 'updatedAt' && value) return new Date(value).toLocaleDateString();
+  if ((key === 'createdAt' || key === 'updatedAt') && value) {
+    const timestamp = parseSortableDate(value);
+    return timestamp === null ? String(value) : new Date(timestamp).toLocaleDateString();
+  }
   return value || '—';
 }
 
