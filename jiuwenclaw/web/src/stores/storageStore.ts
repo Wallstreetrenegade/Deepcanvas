@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { webRequest } from '../services/webClient';
-import { mirrorFeatureState } from '../services/piMirror';
 import type { WebRequestOptions } from '../types/websocket';
 
 export type StorageKind = 'image' | 'video' | 'audio' | 'document' | 'other';
@@ -112,7 +111,9 @@ const EMPTY_SNAPSHOT: StorageSnapshot = {
 const LONG_REQUEST: WebRequestOptions = { timeoutMs: 120000 };
 
 function applySnapshot(snapshot: StorageSnapshot): StorageSnapshot {
-  mirrorFeatureState('storage', snapshot);
+  // Storage RPCs are the authority. Their public response deliberately omits
+  // disk paths and provider secrets, so it must never be mirrored back over
+  // the server's private record.
   return snapshot;
 }
 

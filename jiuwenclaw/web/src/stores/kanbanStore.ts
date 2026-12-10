@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { mirrorFeatureState } from '../services/piMirror';
+import { mirrorFeatureState, syncFeatureState } from '../services/piMirror';
 import { webRequest } from '../services/webClient';
 import { authenticatedStorageKey } from '../utils/authStorage';
 import { useCrmStore } from './crmStore';
@@ -294,15 +294,20 @@ function normalizeSnapshot(value: unknown): KanbanSnapshot {
   const legacyCards = Array.isArray(parsed.cards) ? parsed.cards : [];
   const now = timestamp();
   const parsedBoards = Array.isArray(parsed.boards) ? parsed.boards : [];
+  const deletedEntryIds = parsed.deletedEntryIds && typeof parsed.deletedEntryIds === 'object' ? parsed.deletedEntryIds : {};
+  const deletedCardIds = parsed.deletedCardIds && typeof parsed.deletedCardIds === 'object' ? parsed.deletedCardIds : {};
+  const deletedCalendarItemIds = parsed.deletedCalendarItemIds && typeof parsed.deletedCalendarItemIds === 'object' ? parsed.deletedCalendarItemIds : {};
+  const isDeleted = (item: { id: string; updatedAt: string }, tombstones: Record<string, string>) =>
+    String(tombstones[item.id] || '') >= String(item.updatedAt || '');
   const boards: KanbanBoard[] = parsedBoards.length > 0
     ? parsedBoards.map((raw, index) => {
         const board = (raw && typeof raw === 'object' ? raw : {}) as Partial<KanbanBoard>;
         return {
           id: String(board.id || makeId('board')),
           name: String(board.name || `Board ${index + 1}`),
-          entries: Array.isArray(board.entries) ? board.entries.map(normalizeEntry) : [],
+          entries: Array.isArray(board.entries) ? board.entries.map(normalizeEntry).filter((item) => !isDeleted(item, deletedEntryIds)) : [],
           columns: Array.isArray(board.columns) && board.columns.length > 0 ? board.columns : DEFAULT_COLUMNS.map((column) => ({ ...column })),
-          cards: Array.isArray(board.cards) ? board.cards.map(normalizeCard) : [],
+          cards: Array.isArray(board.cards) ? board.cards.map(normalizeCard).filter((item) => !isDeleted(item, deletedCardIds)) : [],
           createdAt: String(board.createdAt || now),
           updatedAt: String(board.updatedAt || now),
         };
@@ -310,9 +315,9 @@ function normalizeSnapshot(value: unknown): KanbanSnapshot {
     : [{
         id: makeId('board'),
         name: 'Delivery Flow',
-        entries: legacyEntries.map(normalizeEntry),
+        entries: legacyEntries.map(normalizeEntry).filter((item) => !isDeleted(item, deletedEntryIds)),
         columns: legacyColumns,
-        cards: legacyCards.map(normalizeCard),
+        cards: legacyCards.map(normalizeCard).filter((item) => !isDeleted(item, deletedCardIds)),
         createdAt: now,
         updatedAt: now,
       }];
@@ -326,11 +331,28 @@ function normalizeSnapshot(value: unknown): KanbanSnapshot {
     entries: activeBoard.entries,
     columns: activeBoard.columns,
     cards: activeBoard.cards,
-    calendarItems: Array.isArray(parsed.calendarItems) ? parsed.calendarItems : fallback.calendarItems,
-    deletedEntryIds: parsed.deletedEntryIds && typeof parsed.deletedEntryIds === 'object' ? parsed.deletedEntryIds : {},
-    deletedCardIds: parsed.deletedCardIds && typeof parsed.deletedCardIds === 'object' ? parsed.deletedCardIds : {},
-    deletedCalendarItemIds: parsed.deletedCalendarItemIds && typeof parsed.deletedCalendarItemIds === 'object' ? parsed.deletedCalendarItemIds : {},
+    calendarItems: Array.isArray(parsed.calendarItems)
+      ? parsed.calendarItems.filter((item) => !isDeleted(item, deletedCalendarItemIds))
+      : fallback.calendarItems,
+    deletedEntryIds,
+    deletedCardIds,
+    deletedCalendarItemIds,
   };
+}
+
+function syncCurrentSnapshot(): void {
+  const state = useKanbanStore.getState();
+  void syncFeatureState('kanban', {
+    activeBoardId: state.activeBoardId,
+    boards: state.boards,
+    columns: state.columns,
+    cards: state.cards,
+    entries: state.entries,
+    calendarItems: state.calendarItems,
+    deletedEntryIds: state.deletedEntryIds,
+    deletedCardIds: state.deletedCardIds,
+    deletedCalendarItemIds: state.deletedCalendarItemIds,
+  }).catch((error) => console.error('[kanban] deletion sync failed', error));
 }
 
 function loadSnapshot(): KanbanSnapshot {
@@ -485,6 +507,7 @@ export const useKanbanStore = create<KanbanState>((set) => ({
         deletedCardIds: linkedCardIds.reduce((result, cardId) => ({ ...result, [cardId]: deletedAt }), state.deletedCardIds),
       };
     });
+    syncCurrentSnapshot();
   },
 
   addEntrySubtask: (entryId, title) => {
@@ -803,6 +826,7 @@ export const useKanbanStore = create<KanbanState>((set) => ({
       cards: state.cards.filter((card) => card.id !== cardId),
       deletedCardIds: { ...state.deletedCardIds, [cardId]: timestamp() },
     }));
+    syncCurrentSnapshot();
   },
 
   createBoard: (name) => {
@@ -923,6 +947,7 @@ export const useKanbanStore = create<KanbanState>((set) => ({
       calendarItems: state.calendarItems.filter((item) => item.id !== itemId),
       deletedCalendarItemIds: { ...state.deletedCalendarItemIds, [itemId]: timestamp() },
     }));
+    syncCurrentSnapshot();
   },
 
   mergeGoogleCalendarItems: (items) => {

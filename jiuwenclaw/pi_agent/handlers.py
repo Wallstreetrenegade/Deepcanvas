@@ -62,6 +62,12 @@ def register_pi_handlers(channel: Any) -> None:
                 await channel.send_response(ws, req_id, ok=False, error=f"unknown feature: {feature!r}", code="BAD_REQUEST")
                 return
             data = params.get("data")
+            # Storage has dedicated server-authoritative RPC mutations. Its
+            # public browser snapshot omits diskPath, thumbnailPath and OAuth
+            # secrets and therefore must never replace the private state.
+            if feature == "storage":
+                await channel.send_response(ws, req_id, ok=True, payload={"feature": feature, "ok": True})
+                return
             pi_state.save_feature(feature, data)
             await channel.send_response(ws, req_id, ok=True, payload={"feature": feature, "ok": True})
         except Exception as exc:  # noqa: BLE001
