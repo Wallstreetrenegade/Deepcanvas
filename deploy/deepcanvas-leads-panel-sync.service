@@ -1,0 +1,8 @@
+[Unit]
+Description=Deep Canvas Leads Panel CRM sync
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker exec deepcanvas-app python -m jiuwenclaw.leads_panel_sync
