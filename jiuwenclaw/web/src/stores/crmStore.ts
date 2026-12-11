@@ -861,17 +861,22 @@ function readLocalView(): CrmPersonalView | null {
     // Version 12 fixes uploads being hidden by stale shared filters. Reset a
     // pre-fix personal view once, then preserve preferences normally.
     if (Number(parsed.schemaVersion ?? 0) < CRM_STATE_VERSION) return null;
-    const normalized = normalizeSnapshot(parsed);
+    const fallback = createDefaultSnapshot();
+    const viewPresetOptions: CrmViewPreset[] = ['all', 'hot', 'follow-up', 'pipeline', 'closed'];
+    // Do not pass this partial personal-view object through normalizeSnapshot.
+    // It has no stage/source option lists, so that full-snapshot normalizer
+    // treats every company-defined filter as invalid and resets it to "all"
+    // on the next background refresh.
     return {
-      searchQuery: normalized.searchQuery,
-      stageFilter: normalized.stageFilter,
-      statusFilter: normalized.statusFilter,
-      sourceFilter: normalized.sourceFilter,
-      batchFilter: normalized.batchFilter,
-      viewPreset: normalized.viewPreset,
-      density: normalized.density,
-      sortKey: normalized.sortKey,
-      sortDirection: normalized.sortDirection,
+      searchQuery: typeof parsed.searchQuery === 'string' ? parsed.searchQuery : '',
+      stageFilter: typeof parsed.stageFilter === 'string' && parsed.stageFilter ? parsed.stageFilter : 'all',
+      statusFilter: typeof parsed.statusFilter === 'string' && parsed.statusFilter ? parsed.statusFilter : 'all',
+      sourceFilter: typeof parsed.sourceFilter === 'string' && parsed.sourceFilter ? parsed.sourceFilter : 'all',
+      batchFilter: typeof parsed.batchFilter === 'string' && parsed.batchFilter ? parsed.batchFilter : 'all',
+      viewPreset: viewPresetOptions.includes(parsed.viewPreset) ? parsed.viewPreset : fallback.viewPreset,
+      density: parsed.density === 'cozy' ? 'cozy' : 'compact',
+      sortKey: typeof parsed.sortKey === 'string' ? parsed.sortKey : fallback.sortKey,
+      sortDirection: parsed.sortDirection === 'asc' ? 'asc' : 'desc',
     };
   } catch {
     return null;
