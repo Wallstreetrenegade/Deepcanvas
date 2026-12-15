@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Crown, MailPlus, RefreshCw, ShieldCheck, Trash2, UserCog, Users } from 'lucide-react';
-import { webRequest } from '../../services/webClient';
+import { webClient, webRequest } from '../../services/webClient';
 import './TeamSettings.css';
 
 type Role = 'owner' | 'admin' | 'member' | 'viewer';
@@ -22,14 +22,27 @@ export function TeamSettings() {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [lastInviteUrl, setLastInviteUrl] = useState('');
+  const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
-    const value = await webRequest<TeamState>('team_up.state', {}, { timeoutMs: 15000 });
-    setState(value);
-    setTeamId((current) => value.teams.some((team) => team.id === current) ? current : value.teams[0]?.id || '');
+    setLoading(true);
+    try {
+      const value = await webRequest<TeamState>('team_up.state', {}, { timeoutMs: 15000 });
+      setState(value);
+      setError('');
+      setTeamId((current) => value.teams.some((team) => team.id === current) ? current : value.teams[0]?.id || '');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  useEffect(() => { void load().catch((reason) => setError(reason instanceof Error ? reason.message : 'Team could not be loaded.')); }, [load]);
+  useEffect(() => {
+    const run = () => void load().catch((reason) => setError(reason instanceof Error ? reason.message : 'Team could not be loaded.'));
+    run();
+    return webClient.onStateChange((connectionState) => {
+      if (connectionState === 'ready') run();
+    });
+  }, [load]);
 
   useEffect(() => {
     const token = new URLSearchParams(window.location.search).get('invite');
@@ -88,7 +101,8 @@ export function TeamSettings() {
     finally { setBusy(''); }
   };
 
-  if (!team) return <div className="team-settings__empty"><Users size={30} /><h2>Preparing your workspace…</h2></div>;
+  if (!team && loading) return <div className="team-settings__loading" aria-label="Loading team workspace"><div /><div /><div /></div>;
+  if (!team) return <div className="team-settings__empty"><Users size={30} /><h2>Team workspace unavailable</h2><p>{error || 'Your workspace could not be loaded.'}</p><button className="btn primary" onClick={() => void load()}>Try again</button></div>;
 
   return <section className="team-settings">
     <header className="team-settings__hero">
