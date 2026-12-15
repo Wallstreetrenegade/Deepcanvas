@@ -28,7 +28,11 @@ from openjiuwen.core.single_agent.rail.base import (
 from openjiuwen.core.runner import Runner
 from openjiuwen.core.single_agent import BaseAgent
 from openjiuwen.harness.rails.base import DeepAgentRail
-from openjiuwen.harness.tools.todo import TodoStatus, TodoListTool
+from openjiuwen.harness.tools.todo import TodoStatus
+try:
+    from openjiuwen.harness.tools.todo import TodoListTool
+except ImportError:  # Newer openjiuwen consolidated list behavior into TodoWriteTool.
+    from openjiuwen.harness.tools.todo import TodoWriteTool as TodoListTool
 from openjiuwen.harness.workspace.workspace import WorkspaceNode
 
 from jiuwenclaw.utils import logger
