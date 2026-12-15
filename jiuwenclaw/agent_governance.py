@@ -12,7 +12,7 @@ from jiuwenclaw import auth
 
 READ_TOOLS = frozenset({
     "search_crm", "crm_summary", "list_kanban_tasks", "web_search",
-    "list_calendar_events", "search_email", "list_storage_files",
+    "list_calendar_events", "search_email", "read_email", "list_storage_files",
     "check_calendar_availability", "suggest_calendar_slots",
     "read_storage_text_file", "browser_open", "browser_read", "browser_close",
 })

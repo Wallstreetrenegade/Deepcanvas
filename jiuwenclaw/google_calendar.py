@@ -324,10 +324,16 @@ def _access_token(user_id: str, connection_id: str | None = None) -> str:
     config = _require_config()
     with auth._connection() as con:  # noqa: SLF001
         _schema(con)
-        row = con.execute(
-            "SELECT * FROM google_calendar_connections WHERE user_id=? AND (? IS NULL OR id=?) ORDER BY created_at,id LIMIT 1",
-            (user_id, connection_id, connection_id),
-        ).fetchone()
+        if connection_id:
+            row = con.execute(
+                "SELECT * FROM google_calendar_connections WHERE user_id=? AND id=? LIMIT 1",
+                (user_id, connection_id),
+            ).fetchone()
+        else:
+            row = con.execute(
+                "SELECT * FROM google_calendar_connections WHERE user_id=? ORDER BY created_at,id LIMIT 1",
+                (user_id,),
+            ).fetchone()
         if not row:
             raise auth.AuthError("Connect Google Calendar first.", "GOOGLE_CALENDAR_NOT_CONNECTED")
         if row["expires_at"] > int(time.time()) + 60:
@@ -437,38 +443,122 @@ def disconnect_account(connection_id: str) -> dict[str, Any]:
     return {"ok": True, "disconnected": connection_id, "email": email}
 
 
+def _gmail_accounts(user_id: str) -> list[Any]:
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        return con.execute(
+            "SELECT id,email FROM google_calendar_connections WHERE user_id=? ORDER BY created_at,id", (user_id,)
+        ).fetchall()
+
+
+def _message_route(value: str) -> tuple[str | None, str]:
+    connection_id, separator, message_id = str(value or "").partition(":")
+    return (connection_id, message_id) if separator and connection_id and message_id else (None, str(value or ""))
+
+
+def _gmail_headers(detail: dict[str, Any]) -> dict[str, str]:
+    return {
+        str(entry.get("name") or "").lower(): str(entry.get("value") or "")
+        for entry in detail.get("payload", {}).get("headers", []) if isinstance(entry, dict)
+    }
+
+
+def _gmail_body(payload: dict[str, Any]) -> str:
+    candidates: list[tuple[int, str]] = []
+    def visit(part: dict[str, Any]) -> None:
+        mime = str(part.get("mimeType") or "")
+        data = str(part.get("body", {}).get("data") or "")
+        if data and mime in {"text/plain", "text/html"}:
+            try:
+                decoded = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode(errors="replace")
+                candidates.append((0 if mime == "text/plain" else 1, decoded))
+            except Exception:
+                pass
+        for child in part.get("parts", []) or []:
+            if isinstance(child, dict):
+                visit(child)
+    visit(payload if isinstance(payload, dict) else {})
+    if not candidates:
+        return ""
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1].strip()[:50000]
+
+
 def search_emails(query: str, max_results: int = 10) -> dict[str, Any]:
-    """Search the current user's Gmail and return safe message summaries."""
+    """Search every Gmail account connected by the current user."""
     user = auth.require_current_user()
-    token = _access_token(user["id"])
     query = str(query or "").strip()
     if not query:
         raise ValueError("An email search query is required")
-    params = urllib.parse.urlencode({"q": query, "maxResults": max(1, min(int(max_results), 20))})
-    listing = _request(f"https://gmail.googleapis.com/gmail/v1/users/me/messages?{params}", token=token)
-    messages = []
-    for item in listing.get("messages", []):
-        message_id = str(item.get("id") or "")
-        if not message_id:
-            continue
-        detail = _request(
-            f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{urllib.parse.quote(message_id)}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
-            token=token,
-        )
-        headers = {
-            str(entry.get("name") or "").lower(): str(entry.get("value") or "")
-            for entry in detail.get("payload", {}).get("headers", [])
-            if isinstance(entry, dict)
-        }
-        messages.append({
-            "id": message_id, "threadId": detail.get("threadId"), "from": headers.get("from", ""),
-            "to": headers.get("to", ""), "subject": headers.get("subject", "(no subject)"),
-            "date": headers.get("date", ""), "snippet": str(detail.get("snippet") or "")[:500],
-        })
-    return {"query": query, "count": len(messages), "messages": messages}
+    limit = max(1, min(int(max_results), 50))
+    messages: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    for account in _gmail_accounts(user["id"]):
+        try:
+            token = _access_token(user["id"], account["id"])
+            params = urllib.parse.urlencode({"q": query, "maxResults": limit})
+            listing = _request(f"https://gmail.googleapis.com/gmail/v1/users/me/messages?{params}", token=token)
+            for item in listing.get("messages", []):
+                message_id = str(item.get("id") or "")
+                if not message_id:
+                    continue
+                detail = _request(
+                    f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{urllib.parse.quote(message_id)}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=References",
+                    token=token,
+                )
+                headers = _gmail_headers(detail)
+                messages.append({
+                    "id": f"{account['id']}:{message_id}", "messageId": message_id,
+                    "threadId": detail.get("threadId"), "accountEmail": account["email"] or "Google account",
+                    "from": headers.get("from", ""), "to": headers.get("to", ""),
+                    "subject": headers.get("subject", "(no subject)"), "date": headers.get("date", ""),
+                    "snippet": str(detail.get("snippet") or "")[:500],
+                })
+        except Exception as exc:
+            errors.append({"accountEmail": str(account["email"] or "Google account"), "error": str(exc)[:240]})
+    messages.sort(key=lambda item: str(item.get("date") or ""), reverse=True)
+    return {"query": query, "count": len(messages[:limit]), "messages": messages[:limit],
+            "accountsSearched": len(_gmail_accounts(user["id"])) - len(errors), "accountErrors": errors}
 
 
-def _require_email_compose(user_id: str) -> str:
+def read_email(message_id: str) -> dict[str, Any]:
+    """Read a complete message from the routed Gmail account."""
+    user = auth.require_current_user()
+    connection_id, raw_id = _message_route(message_id)
+    if not raw_id:
+        raise ValueError("An email message id is required")
+    token = _access_token(user["id"], connection_id)
+    detail = _request(
+        f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{urllib.parse.quote(raw_id)}?format=full", token=token
+    )
+    headers = _gmail_headers(detail)
+    account = next((row for row in _gmail_accounts(user["id"]) if row["id"] == connection_id), None)
+    return {"id": message_id, "threadId": detail.get("threadId"),
+            "accountEmail": (account["email"] if account else "Google account"),
+            "from": headers.get("from", ""), "to": headers.get("to", ""), "cc": headers.get("cc", ""),
+            "subject": headers.get("subject", "(no subject)"), "date": headers.get("date", ""),
+            "messageHeaderId": headers.get("message-id", ""), "references": headers.get("references", ""),
+            "body": _gmail_body(detail.get("payload", {})), "snippet": str(detail.get("snippet") or "")[:500]}
+
+
+def _email_connection_id(user_id: str, account_email: str = "") -> str | None:
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        if account_email:
+            row = con.execute(
+                "SELECT id FROM google_calendar_connections WHERE user_id=? AND lower(email)=lower(?) LIMIT 1",
+                (user_id, account_email.strip()),
+            ).fetchone()
+            if not row:
+                raise auth.AuthError(f"Google account {account_email} is not connected.", "GOOGLE_ACCOUNT_NOT_CONNECTED")
+            return str(row["id"])
+        rows = con.execute(
+            "SELECT id FROM google_calendar_connections WHERE user_id=? ORDER BY created_at,id", (user_id,)
+        ).fetchall()
+    return str(rows[0]["id"]) if rows else None
+
+
+def _require_email_compose(user_id: str, connection_id: str | None = None) -> str:
     with auth._connection() as con:  # noqa: SLF001
         _schema(con)
         row = con.execute("SELECT scopes FROM google_workspace_capabilities WHERE user_id=?", (user_id,)).fetchone()
@@ -477,7 +567,7 @@ def _require_email_compose(user_id: str) -> str:
             "Reconnect Google Workspace in Settings > Connections to enable controlled email drafting and sending.",
             "GOOGLE_EMAIL_RECONNECT_REQUIRED",
         )
-    return _access_token(user_id)
+    return _access_token(user_id, connection_id)
 
 
 def _email_list(value: str) -> str:
@@ -492,7 +582,12 @@ def create_email_draft(params: dict[str, Any]) -> dict[str, Any]:
     from jiuwenclaw.pi_agent import storage
 
     user = auth.require_current_user()
-    token = _require_email_compose(user["id"])
+    reply_route = str(params.get("reply_to_message_id") or params.get("replyToMessageId") or "").strip()
+    reply_connection_id, _ = _message_route(reply_route) if reply_route else (None, "")
+    connection_id = reply_connection_id or _email_connection_id(
+        user["id"], str(params.get("account_email") or params.get("accountEmail") or "")
+    )
+    token = _require_email_compose(user["id"], connection_id)
     recipient = _email_list(str(params.get("to") or ""))
     subject = str(params.get("subject") or "").strip()[:500]
     body = str(params.get("body") or "").strip()
@@ -507,6 +602,15 @@ def create_email_draft(params: dict[str, Any]) -> dict[str, Any]:
         message["Cc"] = _email_list(cc)
     if bcc:
         message["Bcc"] = _email_list(bcc)
+    reply_thread_id = ""
+    if reply_route:
+        original = read_email(reply_route)
+        reply_thread_id = str(original.get("threadId") or "")
+        original_header_id = str(original.get("messageHeaderId") or "")
+        references = str(original.get("references") or "").strip()
+        if original_header_id:
+            message["In-Reply-To"] = original_header_id
+            message["References"] = f"{references} {original_header_id}".strip()
     message.set_content(body)
     attachment_names: list[str] = []
     attachment_ids = params.get("attachment_ids") if isinstance(params.get("attachment_ids"), list) else []
@@ -524,11 +628,17 @@ def create_email_draft(params: dict[str, Any]) -> dict[str, Any]:
         message.add_attachment(raw, maintype=maintype, subtype=subtype, filename=attachment["name"])
         attachment_names.append(str(attachment["name"]))
     raw_message = base64.urlsafe_b64encode(message.as_bytes()).decode().rstrip("=")
-    created = _json_request("https://gmail.googleapis.com/gmail/v1/users/me/drafts", token, {"message": {"raw": raw_message}})
+    gmail_message: dict[str, Any] = {"raw": raw_message}
+    if reply_thread_id:
+        gmail_message["threadId"] = reply_thread_id
+    created = _json_request("https://gmail.googleapis.com/gmail/v1/users/me/drafts", token, {"message": gmail_message})
     draft_id = str(created.get("id") or "")
     if not draft_id:
         raise auth.AuthError("Google did not create the email draft.", "GOOGLE_EMAIL_DRAFT_FAILED")
-    preview = {"to": recipient, "cc": cc, "bcc": bcc, "subject": subject, "body": body, "attachments": attachment_names}
+    account = next((row for row in _gmail_accounts(user["id"]) if row["id"] == connection_id), None)
+    preview = {"to": recipient, "cc": cc, "bcc": bcc, "subject": subject, "body": body,
+               "attachments": attachment_names, "accountEmail": account["email"] if account else "Google account",
+               "connectionId": connection_id or "", "replyToMessageId": reply_route, "threadId": reply_thread_id}
     confirmation_token = secrets.token_urlsafe(32)
     now = int(time.time())
     with auth._connection() as con:  # noqa: SLF001
@@ -548,7 +658,6 @@ def create_email_draft(params: dict[str, Any]) -> dict[str, Any]:
 
 def confirm_email_send(confirmation_token: str) -> dict[str, Any]:
     user = auth.require_current_user()
-    token = _require_email_compose(user["id"])
     token_hash = hashlib.sha256(str(confirmation_token or "").encode()).hexdigest()
     now = int(time.time())
     with auth._connection() as con:  # noqa: SLF001
@@ -565,10 +674,11 @@ def confirm_email_send(confirmation_token: str) -> dict[str, Any]:
         con.commit()
         if deleted.rowcount != 1:
             raise ValueError("Email confirmation was already used")
-    sent = _json_request("https://gmail.googleapis.com/gmail/v1/users/me/drafts/send", token, {"id": row["draft_id"]})
     preview = json.loads(row["preview_json"])
+    token = _require_email_compose(user["id"], str(preview.get("connectionId") or "") or None)
+    sent = _json_request("https://gmail.googleapis.com/gmail/v1/users/me/drafts/send", token, {"id": row["draft_id"]})
     return {"ok": True, "sent": True, "messageId": sent.get("id"), "threadId": sent.get("threadId"),
-            "to": preview.get("to"), "subject": preview.get("subject")}
+            "to": preview.get("to"), "subject": preview.get("subject"), "accountEmail": preview.get("accountEmail")}
 
 
 def _event_times(params: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:

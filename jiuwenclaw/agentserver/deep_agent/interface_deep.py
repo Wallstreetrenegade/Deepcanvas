@@ -101,7 +101,11 @@ except ImportError:  # Compatibility with older openjiuwen versions.
                     return True
             return False
 
-from openjiuwen.harness.tools.todo import TodoStatus, TodoModifyTool
+from openjiuwen.harness.tools.todo import TodoStatus
+try:
+    from openjiuwen.harness.tools.todo import TodoModifyTool
+except ImportError:  # Newer openjiuwen releases removed this legacy helper.
+    TodoModifyTool = None  # type: ignore[assignment,misc]
 from openjiuwen.harness.workspace.workspace import Workspace, WorkspaceNode
 
 from jiuwenclaw import auth
@@ -2721,13 +2725,16 @@ class JiuWenClawDeepAdapter:
         except Exception:
             pass
 
-        if modify_tool is None:
+        if modify_tool is None and TodoModifyTool is not None:
             deep_config = self._instance.deep_config
             modify_tool = TodoModifyTool(
                 operation=deep_config.sys_operation,
                 workspace=str(deep_config.workspace.get_node_path(WorkspaceNode.TODO)),
                 language=self._resolve_runtime_language(),
             )
+
+        if modify_tool is None:
+            return None
 
         modify_tool.set_file(session_id)
 
