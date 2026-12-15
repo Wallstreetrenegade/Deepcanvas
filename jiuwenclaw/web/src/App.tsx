@@ -37,10 +37,10 @@ import i18n from './i18n';
 import { getApiBase } from './utils/env';
 import './App.css';
 
-type MainNavKey = 'chat' | 'settings-skills' | 'settings-connections' | 'settings-models' | 'settings-soul' | 'settings-memory' | 'settings-activity';
+type MainNavKey = 'chat' | 'settings-skills' | 'settings-connections' | 'settings-models' | 'settings-soul' | 'settings-memory' | 'settings-activity' | 'settings-team';
 
 const WORKSPACE_STORAGE_KEY = 'deepcanvas_workspace';
-const MAIN_NAV_KEYS: MainNavKey[] = ['chat', 'settings-skills', 'settings-connections', 'settings-models', 'settings-soul', 'settings-memory', 'settings-activity'];
+const MAIN_NAV_KEYS: MainNavKey[] = ['chat', 'settings-skills', 'settings-connections', 'settings-models', 'settings-soul', 'settings-memory', 'settings-activity', 'settings-team'];
 
 interface StoredWorkspace {
   activeNav: MainNavKey;
@@ -50,6 +50,9 @@ interface StoredWorkspace {
 function getStoredWorkspace(userId: string): StoredWorkspace {
   const fallback: StoredWorkspace = { activeNav: 'chat', activeFeature: null };
   try {
+    if (new URLSearchParams(window.location.search).has('invite')) {
+      return { activeNav: 'settings-team', activeFeature: null };
+    }
     const raw = localStorage.getItem(`${WORKSPACE_STORAGE_KEY}_${userId}`);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<StoredWorkspace>;

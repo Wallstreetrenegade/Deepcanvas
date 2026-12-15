@@ -219,6 +219,18 @@ def signup(email: str, password: str, display_name: str = "") -> dict[str, Any]:
             "We could not initialize your private agent workspace. Please try again.",
             "RUNTIME_PROVISION_FAILED",
         ) from exc
+    try:
+        # Import lazily to avoid the auth/team module cycle. A pending team
+        # invitation is claimed during signup; otherwise the user receives a
+        # private workspace automatically.
+        from jiuwenclaw import team_up
+        team_up.bootstrap_user_workspace(user_id, email_norm, display)
+    except Exception as exc:
+        logger.exception("Could not bootstrap workspace for new user %s", user_id)
+        with _connection() as con:
+            con.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            con.commit()
+        raise AuthError("We could not initialize your company workspace. Please try again.", "WORKSPACE_PROVISION_FAILED") from exc
     return {"user": _user_payload(row), "token": token, "expiresAt": expires_at}
 
 

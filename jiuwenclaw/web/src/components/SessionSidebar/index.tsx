@@ -3,7 +3,7 @@ import { Activity, Brain, BrainCircuit, CalendarRange, Check, FolderKanban, KeyR
 import { FEATURE_ORDER, useFeatureStore, type FeatureKey } from '../../stores/featureStore';
 import './SessionSidebar.css';
 
-type MainNavKey = 'chat' | 'settings-skills' | 'settings-connections' | 'settings-models' | 'settings-soul' | 'settings-memory' | 'settings-activity';
+type MainNavKey = 'chat' | 'settings-skills' | 'settings-connections' | 'settings-models' | 'settings-soul' | 'settings-memory' | 'settings-activity' | 'settings-team';
 type SidebarTabKey = 'settings' | 'features' | 'history';
 
 type ChatSession = { id: string; title: string; created_at: number; updated_at: number; favorite: number | boolean };
@@ -38,6 +38,7 @@ const SETTINGS: Array<{ key: MainNavKey; title: string; description: string; ico
   { key: 'settings-soul', title: 'Soul', description: 'Behavior and boundaries', icon: <Brain size={18} /> },
   { key: 'settings-memory', title: 'Memory', description: 'Long-term user context', icon: <BrainCircuit size={18} /> },
   { key: 'settings-activity', title: 'Activity', description: 'Permissions and audit log', icon: <Activity size={18} /> },
+  { key: 'settings-team', title: 'Team', description: 'Members, roles and invitations', icon: <Users size={18} /> },
 ];
 
 export function SessionSidebar({ activeNav, onNavigate, authToken, currentSessionId, onNewChat, onOpenChat, footerControls }: SessionSidebarProps) {

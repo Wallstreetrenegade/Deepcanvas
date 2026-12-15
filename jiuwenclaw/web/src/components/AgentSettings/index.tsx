@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Activity, Bot, Brain, CalendarDays, Check, FileText, Globe2, KeyRound, Link2, Mail, MonitorCog, Save, ShieldCheck, Sparkles } from 'lucide-react';
 import { getApiBase } from '../../utils/env';
+import { TeamSettings } from '../TeamSettings';
 import './AgentSettings.css';
 
-export type AgentSettingsSection = 'skills' | 'connections' | 'models' | 'soul' | 'memory' | 'activity';
+export type AgentSettingsSection = 'skills' | 'connections' | 'models' | 'soul' | 'memory' | 'activity' | 'team';
 
 type AgentPreferences = {
   enabledSkills: string[];
@@ -255,6 +256,7 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
     soul: ['Soul', 'Define how the agent communicates, reasons, and stays within company boundaries.'],
     memory: ['Memory', 'Review the durable context Chappie carries across your conversations.'],
     activity: ['Activity', 'Review Chappie’s tenant-scoped tool actions and permission outcomes.'],
+    team: ['Team', 'Manage workspace members, roles, permissions, and invitations.'],
   }[section]), [section]);
 
   const saveCredential = async () => {
@@ -279,6 +281,8 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Credential could not be removed.'); }
     finally { setSaving(false); }
   };
+
+  if (section === 'team') return <TeamSettings />;
 
   return (
     <section className="agent-settings">

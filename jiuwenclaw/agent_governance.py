@@ -120,6 +120,8 @@ def authorize(tool_name: str) -> dict[str, str]:
     context = {"user_id": str(user["id"]), "tenant_id": tenant_id, "role": role, "capability": capability}
     if capability == "unknown":
         raise ToolPermissionError("This agent tool is not approved.", context)
+    if role == "viewer" and capability != "read":
+        raise ToolPermissionError("Viewer access is read-only for this workspace.", context)
     if tool_name in OWNER_ONLY_TOOLS and role != "owner":
         raise ToolPermissionError("Only the company owner can perform this destructive action.", context)
     return context
