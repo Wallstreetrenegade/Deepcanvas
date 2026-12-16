@@ -1166,9 +1166,25 @@ function createLeadFromInput(input: CreateLeadInput): CrmLead | null {
 }
 
 function deduplicateLeads(leads: CrmLead[]): CrmLead[] {
+  // Duplicate ids break React's keyed row reconciliation and can leave a row
+  // visible after filters change. Collapse those first, then apply the normal
+  // contact-identity deduplication below.
+  const byId = new Map<string, CrmLead>();
+  const idOrder: string[] = [];
+  leads.forEach((lead, index) => {
+    const key = lead.id ? `id:${lead.id}` : `anonymous:${index}`;
+    const current = byId.get(key);
+    if (!current) {
+      byId.set(key, lead);
+      idOrder.push(key);
+      return;
+    }
+    byId.set(key, (lead.updatedAt || '') >= (current.updatedAt || '') ? lead : current);
+  });
+
   const byFingerprint = new Map<string, CrmLead>();
   const order: string[] = [];
-  leads.forEach((lead) => {
+  idOrder.map((key) => byId.get(key)).filter((lead): lead is CrmLead => Boolean(lead)).forEach((lead) => {
     const fingerprint = leadFingerprint(lead);
     const current = byFingerprint.get(fingerprint);
     if (!current) {

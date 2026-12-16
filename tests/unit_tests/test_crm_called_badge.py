@@ -28,3 +28,23 @@ def test_call_boundary_clears_new_badge_and_sets_contact_date(monkeypatch):
     assert lead["isNew"] is False
     assert len(lead["lastContactAt"]) == 10
     assert saved and saved[0][0] == "crm"
+
+
+def test_duplicate_lead_ids_are_collapsed_during_snapshot_merge():
+    current = {
+        "leads": [
+            {"id": "lead-george", "email": "old@example.com", "updatedAt": "2026-12-01T10:00:00Z"},
+            {"id": "lead-george", "email": "new@example.com", "updatedAt": "2026-12-01T11:00:00Z"},
+        ]
+    }
+    incoming = {
+        "leads": [
+            {"id": "lead-george", "email": "old@example.com", "updatedAt": "2026-12-01T10:00:00Z"},
+            {"id": "lead-george", "email": "new@example.com", "updatedAt": "2026-12-01T11:00:00Z"},
+        ]
+    }
+
+    merged = state._merge_crm_snapshots(current, incoming)  # noqa: SLF001
+
+    assert len(merged["leads"]) == 1
+    assert merged["leads"][0]["email"] == "new@example.com"

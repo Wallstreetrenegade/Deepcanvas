@@ -39,6 +39,14 @@ def _lead_id(buyer_id: Any) -> str:
     return f"lead_qlabs_{digest}"
 
 
+def _buyer_ids(value: Any) -> set[str]:
+    return {item.strip() for item in str(value or "").split(",") if item.strip()}
+
+
+def _name(value: Any) -> str:
+    return " ".join(str(value or "").lower().split())
+
+
 def _request_json(opener: urllib.request.OpenerDirector, url: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(
@@ -126,8 +134,8 @@ def sync_qlabs_buyers() -> dict[str, int]:
             if not isinstance(lead, dict):
                 continue
             custom = lead.get("customFields") if isinstance(lead.get("customFields"), dict) else {}
-            buyer_id = str(custom.get("qlabs_buyer_id") or "").strip()
-            if buyer_id:
+            buyer_ids = _buyer_ids(custom.get("qlabs_buyer_id"))
+            for buyer_id in buyer_ids:
                 by_buyer_id.setdefault(buyer_id, lead)
             email = _email(lead.get("email"))
             phone = _phone(lead.get("phone"))
@@ -155,7 +163,6 @@ def sync_qlabs_buyers() -> dict[str, int]:
             )
             custom_updates = {
                 "lead_gen_batch": "Money Labs Buyers",
-                "qlabs_buyer_id": buyer_id,
                 "qlabs_first_purchase": str(buyer.get("first_purchase_at") or ""),
                 "qlabs_last_purchase": str(buyer.get("last_purchase_at") or ""),
                 "qlabs_products": str(buyer.get("products") or ""),
@@ -168,19 +175,30 @@ def sync_qlabs_buyers() -> dict[str, int]:
                 candidate = by_identity.get(f"email:{email}") if email else None
                 candidate = candidate or (by_identity.get(f"phone:{phone}") if phone else None)
                 candidate_custom = candidate.get("customFields") if candidate and isinstance(candidate.get("customFields"), dict) else {}
-                candidate_buyer_id = str(candidate_custom.get("qlabs_buyer_id") or "").strip()
-                # Merge with ordinary pre-existing CRM contacts, but never
-                # collapse two distinct confirmed QLabs buyers who happen to
-                # share a phone number or email address.
-                if not candidate_buyer_id or candidate_buyer_id == buyer_id:
+                candidate_buyer_ids = _buyer_ids(candidate_custom.get("qlabs_buyer_id"))
+                same_person = bool(candidate) and _name(candidate.get("name")) == _name(name)
+                # QLabs can return multiple purchase profiles for the same
+                # person. A matching normalized name plus email/phone is one
+                # CRM contact, even when the upstream buyer ids differ.
+                if not candidate_buyer_ids or buyer_id in candidate_buyer_ids or same_person:
                     lead = candidate
             if lead is not None:
                 changed = False
+                existing_custom = lead.get("customFields") if isinstance(lead.get("customFields"), dict) else {}
+                known_buyer_ids = _buyer_ids(existing_custom.get("qlabs_buyer_id"))
+                multiple_profiles = len(known_buyer_ids) > 1 or bool(known_buyer_ids and buyer_id not in known_buyer_ids)
                 for field, value in (("name", name), ("email", email), ("phone", phone), ("leadName", lead_name)):
+                    if multiple_profiles and field in {"name", "email", "phone"} and lead.get(field):
+                        continue
                     if value and lead.get(field) != value:
                         lead[field] = value
                         changed = True
                 custom = dict(lead.get("customFields") or {})
+                combined_buyer_ids = known_buyer_ids | ({buyer_id} if buyer_id else set())
+                combined_value = ",".join(sorted(combined_buyer_ids, key=lambda item: (not item.isdigit(), int(item) if item.isdigit() else item)))
+                if combined_value and custom.get("qlabs_buyer_id") != combined_value:
+                    custom["qlabs_buyer_id"] = combined_value
+                    changed = True
                 for field, value in custom_updates.items():
                     if value and custom.get(field) != value:
                         custom[field] = value
@@ -189,6 +207,8 @@ def sync_qlabs_buyers() -> dict[str, int]:
                     lead["customFields"] = custom
                     lead["updatedAt"] = now
                     stats["updated"] += 1
+                for known_id in combined_buyer_ids:
+                    by_buyer_id[known_id] = lead
                 continue
 
             created = str(buyer.get("first_purchase_at") or now)
@@ -197,7 +217,10 @@ def sync_qlabs_buyers() -> dict[str, int]:
                 "company": "", "email": email, "phone": phone, "address": "", "website": "",
                 "owner": "", "source": "QLabs Buyers", "stage": "new", "status": "active", "score": 0,
                 "opm": 0, "saleAmount": 0, "nextAction": "", "lastContactAt": "", "tags": ["buyer"],
-                "customFields": {key: value for key, value in custom_updates.items() if value},
+                "customFields": {
+                    **{key: value for key, value in custom_updates.items() if value},
+                    **({"qlabs_buyer_id": buyer_id} if buyer_id else {}),
+                },
                 "notes": [], "formAnswers": {}, "isNew": True, "createdAt": created, "updatedAt": now,
             }
             added.append(lead)
@@ -209,7 +232,17 @@ def sync_qlabs_buyers() -> dict[str, int]:
                 by_identity[f"phone:{phone}"] = lead
             stats["added"] += 1
 
-        payload["leads"] = added + leads
+        unique_leads: list[dict[str, Any]] = []
+        seen_lead_ids: set[str] = set()
+        for lead in added + leads:
+            lead_id = str(lead.get("id") or "") if isinstance(lead, dict) else ""
+            if lead_id and lead_id in seen_lead_ids:
+                stats["duplicates"] += 1
+                continue
+            if lead_id:
+                seen_lead_ids.add(lead_id)
+            unique_leads.append(lead)
+        payload["leads"] = unique_leads
         payload["lastSavedAt"] = now
         connection.execute(
             "UPDATE feature_state SET payload = ?, updated_at = ? WHERE scope_id = ? AND feature = 'crm'",

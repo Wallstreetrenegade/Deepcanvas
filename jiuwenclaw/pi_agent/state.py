@@ -72,6 +72,29 @@ def _merge_crm_snapshots(current: Any, incoming: Any) -> Any:
     if not isinstance(current_leads, list) or not isinstance(incoming_leads, list):
         return incoming
 
+    def unique_leads_by_id(leads: list[Any]) -> list[Any]:
+        """Collapse duplicate record ids before collaborative snapshot merging."""
+        result: list[Any] = []
+        positions: dict[str, int] = {}
+        for lead in leads:
+            if not isinstance(lead, dict) or not lead.get("id"):
+                result.append(lead)
+                continue
+            lead_id = str(lead["id"])
+            position = positions.get(lead_id)
+            if position is None:
+                positions[lead_id] = len(result)
+                result.append(lead)
+                continue
+            existing = result[position]
+            existing_updated = str(existing.get("updatedAt") or existing.get("updated_at") or "")
+            candidate_updated = str(lead.get("updatedAt") or lead.get("updated_at") or "")
+            if candidate_updated >= existing_updated:
+                result[position] = lead
+        return result
+
+    current_leads = unique_leads_by_id(current_leads)
+    incoming_leads = unique_leads_by_id(incoming_leads)
     current_by_id = {
         str(lead.get("id")): lead
         for lead in current_leads
