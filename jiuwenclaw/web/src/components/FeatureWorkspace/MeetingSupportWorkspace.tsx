@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Monitor, Video } from 'lucide-react';
 import { RemoteSupportWorkspace } from './RemoteSupportWorkspace';
 import { VideoMeetingWorkspace } from './VideoMeetingWorkspace';
 import './MeetingSupportWorkspace.css';
@@ -13,15 +14,18 @@ export function MeetingSupportWorkspace({ onExit }: MeetingSupportWorkspaceProps
   return (
     <section className="meeting-support">
       <header className="meeting-support__header">
-        <div>
+        <div className="meeting-support__heading">
+          <span className="meeting-support__heading-icon"><Video /></span>
+          <div>
           <div className="feature-workspace__eyebrow">Live Collaboration</div>
           <h2 className="feature-workspace__title">Video Meeting</h2>
+          <p>Host secure meetings, collaborate with your team, and connect with clients.</p>
+          </div>
         </div>
         <nav className="meeting-support__tabs" aria-label="Meeting tools">
-          <button type="button" className={tab === 'meeting' ? 'is-active' : ''} onClick={() => setTab('meeting')}>Video Meeting</button>
-          <button type="button" className={tab === 'support' ? 'is-active' : ''} onClick={() => setTab('support')}>Remote Support</button>
+          <button type="button" className={tab === 'meeting' ? 'is-active' : ''} onClick={() => setTab('meeting')}><Video />Video Meeting</button>
+          <button type="button" className={tab === 'support' ? 'is-active' : ''} onClick={() => setTab('support')}><Monitor />Remote Support</button>
         </nav>
-        <button type="button" className="feature-workspace__back feature-workspace__back--inline" onClick={onExit}>Back</button>
       </header>
       <div className="meeting-support__body">
         {tab === 'meeting'
