@@ -820,10 +820,20 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
     setCustomColumnLabel('');
   }
 
-  function handleAddNote() {
+  async function handleAddNote() {
     if (!selectedLead || !noteDraft.trim()) return;
+    setLeadSaveBusy(true);
+    setLeadSaveMessage('Saving note...');
     addLeadNote(selectedLead.id, noteDraft);
     setNoteDraft('');
+    try {
+      const saved = await flushChanges();
+      setLeadSaveMessage(saved
+        ? `Note saved ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+        : 'Note save failed. The note remains in this browser; please retry.');
+    } finally {
+      setLeadSaveBusy(false);
+    }
   }
 
   async function handleNewLeadToggle() {
@@ -1869,8 +1879,8 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
                   </div>
                   <div className="feature-crm__note-entry">
                     <textarea value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder="Add detailed notes about this lead" rows={6} />
-                    <button type="button" className="feature-crm__primary feature-crm__primary--auto" onClick={handleAddNote}>
-                      Save note
+                    <button type="button" className="feature-crm__primary feature-crm__primary--auto" onClick={() => void handleAddNote()} disabled={leadSaveBusy || !noteDraft.trim()}>
+                      {leadSaveBusy ? 'Saving...' : 'Save note'}
                     </button>
                   </div>
                   <div className="feature-crm__note-list">

@@ -48,3 +48,27 @@ def test_duplicate_lead_ids_are_collapsed_during_snapshot_merge():
 
     assert len(merged["leads"]) == 1
     assert merged["leads"][0]["email"] == "new@example.com"
+
+
+def test_concurrent_lead_edit_cannot_discard_existing_notes():
+    current = {
+        "leads": [{
+            "id": "lead-1",
+            "stage": "new",
+            "updatedAt": "2026-12-17T20:22:00Z",
+            "notes": [{"id": "note-1", "body": "Appointment notes", "createdAt": "2026-12-17T20:22:00Z"}],
+        }]
+    }
+    newer_stage_edit = {
+        "leads": [{
+            "id": "lead-1",
+            "stage": "follow-up",
+            "updatedAt": "2026-12-17T20:23:00Z",
+            "notes": [],
+        }]
+    }
+
+    merged = state._merge_crm_snapshots(current, newer_stage_edit)  # noqa: SLF001
+
+    assert merged["leads"][0]["stage"] == "follow-up"
+    assert merged["leads"][0]["notes"] == current["leads"][0]["notes"]

@@ -128,6 +128,25 @@ def _merge_crm_snapshots(current: Any, incoming: Any) -> Any:
             continue
         current_updated = str(current_lead.get("updatedAt") or current_lead.get("updated_at") or "")
         selected_lead = dict(current_lead if current_updated > incoming_updated else incoming_lead)
+        # Notes are append-only collaboration data. A teammate may save a
+        # newer stage/field edit from a stale drawer, so choosing the newest
+        # whole lead must never discard notes already stored by another user.
+        note_by_id: dict[str, Any] = {}
+        for note in [
+            *(current_lead.get("notes") if isinstance(current_lead.get("notes"), list) else []),
+            *(incoming_lead.get("notes") if isinstance(incoming_lead.get("notes"), list) else []),
+        ]:
+            if not isinstance(note, dict):
+                continue
+            note_id = str(note.get("id") or "")
+            identity = note_id or f"{note.get('createdAt', '')}:{note.get('body', '')}"
+            if identity:
+                note_by_id[identity] = note
+        selected_lead["notes"] = sorted(
+            note_by_id.values(),
+            key=lambda note: str(note.get("createdAt") or ""),
+            reverse=True,
+        )
         # NEW is monotonic after contact: once any successful call boundary
         # records a last-contact date (or a newer explicit update clears it),
         # stale collaborative tabs may never resurrect the badge.
