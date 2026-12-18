@@ -419,6 +419,12 @@ def _event_item(event: dict[str, Any]) -> dict[str, Any] | None:
     connection_id = str(event.get("_deepcanvas_connection_id") or "")
     event_id = str(event.get("id") or "")
     routed_id = f"{connection_id}:{event_id}" if connection_id else event_id
+    recurring_event_id = str(event.get("recurringEventId") or "")
+    routed_recurring_id = (
+        f"{connection_id}:{recurring_event_id}"
+        if connection_id and recurring_event_id
+        else recurring_event_id
+    )
     return {
         "id": f"google_{routed_id}", "title": event.get("summary") or "Untitled event",
         "notes": event.get("description") or "", "kind": "event", "date": start_value[:10],
@@ -426,6 +432,8 @@ def _event_item(event: dict[str, Any]) -> dict[str, Any] | None:
         "start": start_value, "end": end_value, "allDay": all_day, "location": event.get("location") or "",
         "attendees": attendees, "meetingUrl": event.get("hangoutLink") or "",
         "googleEventId": routed_id, "googleHtmlLink": event.get("htmlLink"),
+        "isRecurring": bool(recurring_event_id or event.get("recurrence")),
+        "googleRecurringEventId": routed_recurring_id,
         "googleConnectionId": connection_id, "googleAccountEmail": event.get("_deepcanvas_account_email") or "",
         "createdAt": event.get("created") or "", "updatedAt": event.get("updated") or "",
     }
@@ -434,6 +442,8 @@ def _event_item(event: dict[str, Any]) -> dict[str, Any] | None:
 def _routed_event_id(value: str) -> tuple[str | None, str]:
     """Split a public account-aware event id while accepting legacy bare ids."""
     raw = str(value or "").strip()
+    if raw.startswith("google_"):
+        raw = raw[len("google_") :]
     connection_id, separator, event_id = raw.partition(":")
     return (connection_id, event_id) if separator and connection_id and event_id else (None, raw)
 

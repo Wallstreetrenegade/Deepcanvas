@@ -59,6 +59,35 @@ def test_calendar_range_rejects_backwards_ranges():
         )
 
 
+def test_public_google_event_id_routes_to_owning_connection():
+    assert google_calendar._routed_event_id("google_connection-1:event-1") == (
+        "connection-1",
+        "event-1",
+    )
+    assert google_calendar._routed_event_id("connection-1:event-1") == (
+        "connection-1",
+        "event-1",
+    )
+
+
+def test_event_item_exposes_recurring_series_id():
+    item = google_calendar._event_item(
+        {
+            "id": "instance-1",
+            "recurringEventId": "series-1",
+            "summary": "Daily review",
+            "start": {"dateTime": "2026-12-18T09:00:00-06:00"},
+            "end": {"dateTime": "2026-12-18T09:30:00-06:00"},
+            "_deepcanvas_connection_id": "connection-1",
+        }
+    )
+
+    assert item is not None
+    assert item["googleEventId"] == "connection-1:instance-1"
+    assert item["googleRecurringEventId"] == "connection-1:series-1"
+    assert item["isRecurring"] is True
+
+
 def test_calendar_change_confirmation_is_user_scoped_and_one_time(monkeypatch, users):
     first, second = users
     calls = []
