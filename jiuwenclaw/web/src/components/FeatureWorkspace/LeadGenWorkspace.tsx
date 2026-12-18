@@ -82,6 +82,7 @@ export function LeadGenWorkspace({ onExit: _onExit }: { onExit: () => void }) {
   const [tab, setTab] = useState<LeadTab>("leads");
   const [selected, setSelected] = useState<string[]>([]);
   const [configTab, setConfigTab] = useState<ConfigTab>("scrape");
+  const [configCollapsed, setConfigCollapsed] = useState(false);
   const [sources, setSources] = useState([
     "Google Maps",
     "Yelp",
@@ -339,7 +340,9 @@ export function LeadGenWorkspace({ onExit: _onExit }: { onExit: () => void }) {
           <button onClick={() => setMessage("")}>×</button>
         </div>
       )}
-      <div className="leadgen-v2__body">
+      <div
+        className={`leadgen-v2__body${configCollapsed ? " is-config-collapsed" : ""}`}
+      >
         <section className="leadgen-v2__results">
           <nav className="leadgen-v2__tabs">
             <button
@@ -599,8 +602,28 @@ export function LeadGenWorkspace({ onExit: _onExit }: { onExit: () => void }) {
             </div>
           )}
         </section>
-        <aside className="leadgen-v2__config">
+        <aside
+          className={`leadgen-v2__config${configCollapsed ? " is-collapsed" : ""}`}
+        >
           <nav>
+            <button
+              className="leadgen-v2__panel-toggle"
+              type="button"
+              aria-label={
+                configCollapsed
+                  ? "Expand search configuration"
+                  : "Collapse search configuration"
+              }
+              title={
+                configCollapsed
+                  ? "Expand search configuration"
+                  : "Collapse search configuration"
+              }
+              onClick={() => setConfigCollapsed((collapsed) => !collapsed)}
+            >
+              {configCollapsed ? <ChevronLeft /> : <ChevronRight />}
+              <span>{configCollapsed ? "Open" : "Collapse"}</span>
+            </button>
             <button
               className={configTab === "scrape" ? "is-active" : ""}
               onClick={() => setConfigTab("scrape")}
