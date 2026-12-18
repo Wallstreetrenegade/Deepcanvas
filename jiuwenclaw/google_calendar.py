@@ -349,10 +349,43 @@ def _access_token(user_id: str, connection_id: str | None = None) -> str:
         return access
 
 
+def _normalize_calendar_range(
+    time_min: str,
+    time_max: str,
+    default_time_zone: str = "America/Chicago",
+) -> tuple[str, str]:
+    """Return a Google-compatible RFC3339 range from common agent date formats."""
+
+    def parse(value: str, *, upper_bound: bool) -> datetime:
+        raw = str(value or "").strip()
+        if not raw:
+            raise ValueError("Calendar time_min and time_max are required")
+        date_only = len(raw) == 10
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(
+                "Calendar dates must use YYYY-MM-DD or an ISO-8601 date and time"
+            ) from exc
+        if date_only and upper_bound:
+            parsed += timedelta(days=1)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=ZoneInfo(default_time_zone))
+        return parsed.astimezone(ZoneInfo("UTC"))
+
+    start = parse(time_min, upper_bound=False)
+    end = parse(time_max, upper_bound=True)
+    if end <= start:
+        raise ValueError("Calendar time_max must be later than time_min")
+    return (
+        start.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        end.isoformat(timespec="seconds").replace("+00:00", "Z"),
+    )
+
+
 def _raw_events(user_id: str, time_min: str, time_max: str, max_results: int = 500) -> list[dict[str, Any]]:
-    if not time_min or not time_max:
-        raise ValueError("Calendar time_min and time_max are required")
-    query = urllib.parse.urlencode({"timeMin": time_min, "timeMax": time_max, "singleEvents": "true", "orderBy": "startTime", "maxResults": max(1, min(max_results, 2500))})
+    normalized_min, normalized_max = _normalize_calendar_range(time_min, time_max)
+    query = urllib.parse.urlencode({"timeMin": normalized_min, "timeMax": normalized_max, "singleEvents": "true", "orderBy": "startTime", "maxResults": max(1, min(max_results, 2500))})
     with auth._connection() as con:  # noqa: SLF001
         _schema(con)
         accounts = con.execute("SELECT id,email FROM google_calendar_connections WHERE user_id=? ORDER BY created_at,id", (user_id,)).fetchall()

@@ -34,6 +34,31 @@ def test_suggest_slots_skips_conflicts_and_weekends(monkeypatch, users):
     assert all(slot["date"] not in {"2026-12-05", "2026-12-06"} for slot in result["slots"])
 
 
+def test_calendar_range_normalizes_date_only_values_for_google():
+    time_min, time_max = google_calendar._normalize_calendar_range(
+        "2026-12-18", "2026-12-18"
+    )
+
+    assert time_min == "2026-12-18T06:00:00Z"
+    assert time_max == "2026-12-19T06:00:00Z"
+
+
+def test_calendar_range_adds_default_timezone_to_naive_datetimes():
+    time_min, time_max = google_calendar._normalize_calendar_range(
+        "2026-12-18T09:00:00", "2026-12-18T10:30:00"
+    )
+
+    assert time_min == "2026-12-18T15:00:00Z"
+    assert time_max == "2026-12-18T16:30:00Z"
+
+
+def test_calendar_range_rejects_backwards_ranges():
+    with pytest.raises(ValueError, match="later than"):
+        google_calendar._normalize_calendar_range(
+            "2026-12-18T11:00:00-06:00", "2026-12-18T10:00:00-06:00"
+        )
+
+
 def test_calendar_change_confirmation_is_user_scoped_and_one_time(monkeypatch, users):
     first, second = users
     calls = []
@@ -48,6 +73,7 @@ def test_calendar_change_confirmation_is_user_scoped_and_one_time(monkeypatch, u
 
     monkeypatch.setattr(google_calendar, "_request", fake_request)
     monkeypatch.setattr(google_calendar, "_json_request", fake_json)
+    monkeypatch.setattr(google_calendar, "_raw_events", lambda *args, **kwargs: [])
     monkeypatch.setattr(google_calendar, "_sync_changed_event", lambda *args: None)
     first_context = auth.set_current_user(first)
     proposal = google_calendar.propose_event_change({
