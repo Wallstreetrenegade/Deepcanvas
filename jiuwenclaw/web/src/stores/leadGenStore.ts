@@ -20,6 +20,10 @@ export interface LeadGenProspect {
   company: string;
   role: string;
   email: string;
+  phone?: string;
+  city?: string;
+  state?: string;
+  website?: string;
   source: string;
   status: LeadGenLeadStatus;
   score: number;
@@ -59,6 +63,7 @@ interface LeadGenState extends LeadGenSnapshot {
   updateProspect: (prospectId: string, updates: Partial<Omit<LeadGenProspect, 'id' | 'notes' | 'createdAt' | 'updatedAt'>>) => void;
   addProspectNote: (prospectId: string, body: string) => void;
   deleteProspect: (prospectId: string) => void;
+  deduplicateProspects: () => number;
   addCampaign: (input: Partial<Omit<LeadGenCampaign, 'id' | 'createdAt' | 'updatedAt'>>) => LeadGenCampaign | null;
   updateCampaign: (campaignId: string, updates: Partial<Omit<LeadGenCampaign, 'id' | 'createdAt' | 'updatedAt'>>) => void;
   attachProspectToCampaign: (campaignId: string, prospectId: string) => void;
@@ -158,6 +163,10 @@ export const useLeadGenStore = create<LeadGenState>((set) => ({
       company: String(input.company || '').trim(),
       role: String(input.role || '').trim(),
       email: String(input.email || '').trim(),
+      phone: String(input.phone || '').trim(),
+      city: String(input.city || '').trim(),
+      state: String(input.state || '').trim(),
+      website: String(input.website || '').trim(),
       source: String(input.source || 'Manual').trim() || 'Manual',
       status: (input.status as LeadGenLeadStatus) || 'new',
       score: Math.max(0, Math.min(100, Number(input.score ?? 50) || 0)),
@@ -226,6 +235,29 @@ export const useLeadGenStore = create<LeadGenState>((set) => ({
         selectedProspectId: state.selectedProspectId === prospectId ? null : state.selectedProspectId,
       })
     );
+  },
+
+  deduplicateProspects: () => {
+    let removed = 0;
+    set((state) => {
+      const seen = new Set<string>();
+      const prospects = state.prospects.filter((prospect) => {
+        const email = String(prospect.email || '').trim().toLowerCase();
+        const phone = String(prospect.phone || '').replace(/\D/g, '').slice(-10);
+        const key = email ? `email:${email}` : phone ? `phone:${phone}` : `id:${prospect.id}`;
+        if (seen.has(key)) { removed += 1; return false; }
+        seen.add(key);
+        return true;
+      });
+      const validIds = new Set(prospects.map((prospect) => prospect.id));
+      return persistSnapshot({
+        ...state,
+        prospects,
+        campaigns: state.campaigns.map((campaign) => ({ ...campaign, leadIds: campaign.leadIds.filter((id) => validIds.has(id)) })),
+        selectedProspectId: state.selectedProspectId && validIds.has(state.selectedProspectId) ? state.selectedProspectId : null,
+      });
+    });
+    return removed;
   },
 
   addCampaign: (input) => {

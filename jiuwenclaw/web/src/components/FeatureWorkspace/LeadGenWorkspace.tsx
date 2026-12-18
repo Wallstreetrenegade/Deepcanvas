@@ -1,238 +1,91 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Archive, CheckCircle2, Download, Filter, History, List, MapPin, Play, Plus, RotateCcw, Search, Settings2, SlidersHorizontal, Tag, Target, UserPlus, Users } from 'lucide-react';
 import { useLeadGenStore } from '../../stores/leadGenStore';
+import { useCrmStore } from '../../stores/crmStore';
 import './LeadGenWorkspace.css';
 
-export function LeadGenWorkspace({ onExit }: { onExit: () => void }) {
+const SOURCES = ['Google Maps', 'Yelp', 'LinkedIn', 'Google Search', 'Bing', 'Facebook', 'Instagram', 'YellowPages'];
+type LeadTab = 'leads' | 'saved' | 'history' | 'exports';
+
+function csvCell(value: unknown) {
+  const text = String(value ?? '');
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+export function LeadGenWorkspace({ onExit: _onExit }: { onExit: () => void }) {
   const hydrate = useLeadGenStore((state) => state.hydrate);
   const prospects = useLeadGenStore((state) => state.prospects);
   const campaigns = useLeadGenStore((state) => state.campaigns);
   const searchQuery = useLeadGenStore((state) => state.searchQuery);
-  const selectedProspectId = useLeadGenStore((state) => state.selectedProspectId);
   const setSearchQuery = useLeadGenStore((state) => state.setSearchQuery);
-  const selectProspect = useLeadGenStore((state) => state.selectProspect);
   const addProspect = useLeadGenStore((state) => state.addProspect);
-  const updateProspect = useLeadGenStore((state) => state.updateProspect);
-  const addProspectNote = useLeadGenStore((state) => state.addProspectNote);
-  const deleteProspect = useLeadGenStore((state) => state.deleteProspect);
   const addCampaign = useLeadGenStore((state) => state.addCampaign);
-  const updateCampaign = useLeadGenStore((state) => state.updateCampaign);
-  const attachProspectToCampaign = useLeadGenStore((state) => state.attachProspectToCampaign);
-  const detachProspectFromCampaign = useLeadGenStore((state) => state.detachProspectFromCampaign);
   const deleteCampaign = useLeadGenStore((state) => state.deleteCampaign);
-  const [leadDraft, setLeadDraft] = useState({ name: '', company: '', role: '', email: '', source: 'Manual' });
-  const [campaignDraft, setCampaignDraft] = useState({ name: '', audience: '', offer: '', channel: 'Email' });
-  const [noteDraft, setNoteDraft] = useState('');
+  const deduplicateProspects = useLeadGenStore((state) => state.deduplicateProspects);
+  const updateProspect = useLeadGenStore((state) => state.updateProspect);
+  const addCrmLead = useCrmStore((state) => state.addLead);
+  const flushCrmChanges = useCrmStore((state) => state.flushChanges);
+  const [tab, setTab] = useState<LeadTab>('leads');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [sources, setSources] = useState(['Google Maps']);
+  const [keywords, setKeywords] = useState('');
+  const [location, setLocation] = useState('');
+  const [radius, setRadius] = useState('25 miles');
+  const [industry, setIndustry] = useState('All Industries');
+  const [maxLeads, setMaxLeads] = useState('500');
+  const [message, setMessage] = useState('');
+  const [exportCount, setExportCount] = useState(0);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manual, setManual] = useState({ name: '', company: '', phone: '', email: '', city: '', state: '', source: 'Manual' });
 
-  useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
-
-  const filteredProspects = useMemo(() => {
+  useEffect(() => { void hydrate(); }, [hydrate]);
+  const filtered = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     if (!query) return prospects;
-    return prospects.filter((prospect) =>
-      [prospect.name, prospect.company, prospect.role, prospect.email, prospect.source, prospect.tags.join(' ')]
-        .join(' ')
-        .toLowerCase()
-        .includes(query)
-    );
+    return prospects.filter((lead) => [lead.name, lead.company, lead.phone, lead.email, lead.city, lead.state, lead.source].join(' ').toLowerCase().includes(query));
   }, [prospects, searchQuery]);
+  const newToday = prospects.filter((lead) => lead.createdAt.slice(0, 10) === new Date().toISOString().slice(0, 10)).length;
+  const selectedLeads = prospects.filter((lead) => selected.includes(lead.id));
 
-  const selectedProspect = prospects.find((prospect) => prospect.id === selectedProspectId) ?? null;
-  const activeCampaignCount = campaigns.filter((campaign) => campaign.status === 'active').length;
-  const highIntentCount = prospects.filter((prospect) => prospect.score >= 75).length;
+  const toggleSource = (source: string) => setSources((current) => current.includes(source) ? current.filter((item) => item !== source) : [...current, source]);
+  const toggleAll = () => setSelected(selected.length === filtered.length ? [] : filtered.map((lead) => lead.id));
+  const exportLeads = () => {
+    const rows = selectedLeads.length ? selectedLeads : filtered;
+    if (!rows.length) { setMessage('There are no leads to export.'); return; }
+    const csv = [['Name', 'Company', 'Phone', 'Email', 'City', 'State', 'Source', 'Added'], ...rows.map((lead) => [lead.name, lead.company, lead.phone || '', lead.email, lead.city || '', lead.state || '', lead.source, lead.createdAt])].map((row) => row.map(csvCell).join(',')).join('\n');
+    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = `deep-canvas-leads-${new Date().toISOString().slice(0, 10)}.csv`; link.click(); URL.revokeObjectURL(link.href);
+    setExportCount((count) => count + 1); setMessage(`Exported ${rows.length} lead${rows.length === 1 ? '' : 's'}.`);
+  };
+  const addToCrm = async () => {
+    if (!selectedLeads.length) { setMessage('Select at least one lead first.'); return; }
+    let added = 0;
+    selectedLeads.forEach((lead) => {
+      if (addCrmLead({ name: lead.name, leadName: lead.company || lead.role || 'Lead Gen', company: lead.company, email: lead.email, phone: lead.phone || '', source: lead.source || 'Lead Gen', stage: 'new', status: 'active', score: lead.score, address: [lead.city, lead.state].filter(Boolean).join(', '), website: lead.website || '', owner: '', nextAction: lead.nextAction, tags: lead.tags })) added += 1;
+    });
+    if (added) await flushCrmChanges();
+    setMessage(`Added ${added} lead${added === 1 ? '' : 's'} to CRM${added < selectedLeads.length ? `; ${selectedLeads.length - added} duplicate${selectedLeads.length - added === 1 ? '' : 's'} skipped` : ''}.`);
+  };
+  const saveSearch = () => {
+    if (!keywords.trim() || !location.trim()) { setMessage('Enter keywords and a location before starting a search.'); return; }
+    const campaign = addCampaign({ name: `${keywords} · ${location}`, audience: `${industry}; ${radius}; sources: ${sources.join(', ') || 'None'}`, offer: `Maximum ${maxLeads} leads`, channel: 'Lead Scraper', status: 'draft' });
+    setMessage(campaign ? 'Search configuration saved. Connect approved source APIs before collecting live results.' : 'Could not save this search.');
+  };
+  const createManual = () => {
+    const created = addProspect({ ...manual, role: '', status: 'new', score: 50, tags: [] });
+    if (!created) { setMessage('A name is required.'); return; }
+    setManual({ name: '', company: '', phone: '', email: '', city: '', state: '', source: 'Manual' }); setManualOpen(false); setMessage('Lead added.');
+  };
 
-  function handleCreateProspect() {
-    const created = addProspect(leadDraft);
-    if (!created) return;
-    setLeadDraft({ name: '', company: '', role: '', email: '', source: 'Manual' });
-  }
-
-  function handleCreateCampaign() {
-    const created = addCampaign(campaignDraft);
-    if (!created) return;
-    setCampaignDraft({ name: '', audience: '', offer: '', channel: 'Email' });
-  }
-
-  function handleAddNote() {
-    if (!selectedProspect) return;
-    addProspectNote(selectedProspect.id, noteDraft);
-    setNoteDraft('');
-  }
-
-  return (
-    <div className="feature-leadgen animate-rise">
-      <section className="feature-leadgen__main">
-        <header className="feature-leadgen__header">
-          <div>
-            <div className="feature-leadgen__eyebrow">Lead Gen</div>
-            <h2>Prospecting Workspace</h2>
-          </div>
-          <div className="feature-leadgen__stats">
-            <div><span>Prospects</span><strong>{prospects.length}</strong></div>
-            <div><span>High Intent</span><strong>{highIntentCount}</strong></div>
-            <div><span>Active Campaigns</span><strong>{activeCampaignCount}</strong></div>
-          </div>
-          <button type="button" className="feature-leadgen__back" onClick={onExit}>Close</button>
-        </header>
-
-        <div className="feature-leadgen__toolbar">
-          <input
-            className="feature-leadgen__input"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="Search prospects, companies, or tags"
-          />
-        </div>
-
-        <div className="feature-leadgen__content">
-          <section className="feature-leadgen__panel">
-            <div className="feature-leadgen__panel-head">
-              <div>
-                <div className="feature-leadgen__eyebrow">Prospects</div>
-                <h3>Pipeline</h3>
-              </div>
-            </div>
-            <div className="feature-leadgen__list">
-              {filteredProspects.length === 0 ? <div className="feature-leadgen__empty">No prospects yet.</div> : null}
-              {filteredProspects.map((prospect) => (
-                <button
-                  key={prospect.id}
-                  type="button"
-                  className={`feature-leadgen__prospect ${prospect.id === selectedProspectId ? 'is-active' : ''}`}
-                  onClick={() => selectProspect(prospect.id)}
-                >
-                  <strong>{prospect.name}</strong>
-                  <span>{prospect.company || 'Independent'} - {prospect.role || 'Prospect'}</span>
-                  <small>{prospect.status} - Score {prospect.score}</small>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="feature-leadgen__panel">
-            <div className="feature-leadgen__panel-head">
-              <div>
-                <div className="feature-leadgen__eyebrow">Create</div>
-                <h3>Add Prospect</h3>
-              </div>
-            </div>
-            <div className="feature-leadgen__form">
-              <input className="feature-leadgen__input" value={leadDraft.name} onChange={(event) => setLeadDraft((current) => ({ ...current, name: event.target.value }))} placeholder="Full name" />
-              <input className="feature-leadgen__input" value={leadDraft.company} onChange={(event) => setLeadDraft((current) => ({ ...current, company: event.target.value }))} placeholder="Company" />
-              <input className="feature-leadgen__input" value={leadDraft.role} onChange={(event) => setLeadDraft((current) => ({ ...current, role: event.target.value }))} placeholder="Role" />
-              <input className="feature-leadgen__input" value={leadDraft.email} onChange={(event) => setLeadDraft((current) => ({ ...current, email: event.target.value }))} placeholder="Email" />
-              <input className="feature-leadgen__input" value={leadDraft.source} onChange={(event) => setLeadDraft((current) => ({ ...current, source: event.target.value }))} placeholder="Source" />
-              <button type="button" className="feature-leadgen__primary" onClick={handleCreateProspect}>Save Prospect</button>
-            </div>
-
-            <div className="feature-leadgen__panel-head feature-leadgen__panel-head--stack">
-              <div>
-                <div className="feature-leadgen__eyebrow">Campaigns</div>
-                <h3>Outbound Plays</h3>
-              </div>
-            </div>
-            <div className="feature-leadgen__form">
-              <input className="feature-leadgen__input" value={campaignDraft.name} onChange={(event) => setCampaignDraft((current) => ({ ...current, name: event.target.value }))} placeholder="Campaign name" />
-              <input className="feature-leadgen__input" value={campaignDraft.audience} onChange={(event) => setCampaignDraft((current) => ({ ...current, audience: event.target.value }))} placeholder="Audience" />
-              <input className="feature-leadgen__input" value={campaignDraft.offer} onChange={(event) => setCampaignDraft((current) => ({ ...current, offer: event.target.value }))} placeholder="Offer" />
-              <input className="feature-leadgen__input" value={campaignDraft.channel} onChange={(event) => setCampaignDraft((current) => ({ ...current, channel: event.target.value }))} placeholder="Channel" />
-              <button type="button" className="feature-leadgen__primary" onClick={handleCreateCampaign}>Create Campaign</button>
-            </div>
-            <div className="feature-leadgen__campaigns">
-              {campaigns.map((campaign) => {
-                const selectedAttached = selectedProspect ? campaign.leadIds.includes(selectedProspect.id) : false;
-                return (
-                  <div key={campaign.id} className="feature-leadgen__campaign">
-                    <strong>{campaign.name}</strong>
-                    <span>{campaign.channel} - {campaign.status}</span>
-                    <small>{campaign.leadIds.length} attached leads</small>
-                    <div className="feature-leadgen__campaign-fields">
-                      <input
-                        className="feature-leadgen__input"
-                        value={campaign.audience}
-                        onChange={(event) => updateCampaign(campaign.id, { audience: event.target.value })}
-                        placeholder="Audience"
-                      />
-                      <input
-                        className="feature-leadgen__input"
-                        value={campaign.offer}
-                        onChange={(event) => updateCampaign(campaign.id, { offer: event.target.value })}
-                        placeholder="Offer"
-                      />
-                      <div className="feature-leadgen__campaign-actions">
-                        <select value={campaign.status} onChange={(event) => updateCampaign(campaign.id, { status: event.target.value as never })}>
-                          {['draft', 'active', 'paused', 'completed'].map((option) => (
-                            <option key={option} value={option}>{option}</option>
-                          ))}
-                        </select>
-                        {selectedProspect ? (
-                          selectedAttached ? (
-                            <button type="button" className="feature-leadgen__ghost" onClick={() => detachProspectFromCampaign(campaign.id, selectedProspect.id)}>
-                              Detach Selected Lead
-                            </button>
-                          ) : (
-                            <button type="button" className="feature-leadgen__ghost" onClick={() => attachProspectToCampaign(campaign.id, selectedProspect.id)}>
-                              Attach Selected Lead
-                            </button>
-                          )
-                        ) : null}
-                        <button type="button" className="feature-leadgen__danger" onClick={() => deleteCampaign(campaign.id)}>
-                          Delete Campaign
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="feature-leadgen__panel">
-            <div className="feature-leadgen__panel-head">
-              <div>
-                <div className="feature-leadgen__eyebrow">Detail</div>
-                <h3>{selectedProspect?.name || 'Select a Prospect'}</h3>
-              </div>
-            </div>
-            {selectedProspect ? (
-              <div className="feature-leadgen__detail">
-                <label className="feature-leadgen__field">
-                  <span>Status</span>
-                  <select value={selectedProspect.status} onChange={(event) => updateProspect(selectedProspect.id, { status: event.target.value as never })}>
-                    {['new', 'researching', 'contacted', 'qualified', 'meeting', 'proposal', 'won', 'lost'].map((option) => (
-                      <option key={option} value={option}>{option}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="feature-leadgen__field">
-                  <span>Score</span>
-                  <input type="range" min="0" max="100" value={selectedProspect.score} onChange={(event) => updateProspect(selectedProspect.id, { score: Number(event.target.value) })} />
-                </label>
-                <label className="feature-leadgen__field">
-                  <span>Next Action</span>
-                  <input className="feature-leadgen__input" value={selectedProspect.nextAction} onChange={(event) => updateProspect(selectedProspect.id, { nextAction: event.target.value })} />
-                </label>
-                <div className="feature-leadgen__notes">
-                  <textarea className="feature-leadgen__textarea" value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder="Add research note, talking point, or follow-up context" rows={4} />
-                  <button type="button" className="feature-leadgen__primary" onClick={handleAddNote}>Add Note</button>
-                </div>
-                <div className="feature-leadgen__note-list">
-                  {selectedProspect.notes.map((note) => (
-                    <div key={note.id} className="feature-leadgen__note">
-                      <strong>{new Date(note.createdAt).toLocaleDateString()}</strong>
-                      <p>{note.body}</p>
-                    </div>
-                  ))}
-                </div>
-                <button type="button" className="feature-leadgen__danger" onClick={() => deleteProspect(selectedProspect.id)}>Delete Prospect</button>
-              </div>
-            ) : (
-              <div className="feature-leadgen__empty">Choose a prospect to manage outreach, notes, and campaign placement.</div>
-            )}
-          </section>
-        </div>
+  return <div className="leadgen-v2">
+    <header className="leadgen-v2__header"><div className="leadgen-v2__title"><span><Target /></span><div><small>Lead Generation</small><h2>Lead Scraper & Generator</h2><p>Find, organize, and build targeted lead lists from connected sources.</p></div></div><div className="leadgen-v2__stats"><article><Users /><span>Total Leads<strong>{prospects.length.toLocaleString()}</strong></span></article><article><CheckCircle2 /><span>New Today<strong>{newToday.toLocaleString()}</strong></span></article><article><Download /><span>Exports<strong>{exportCount}</strong></span></article></div><button className="leadgen-v2__new" onClick={() => setManualOpen(true)}><Plus />New Lead</button></header>
+    {message && <div className="leadgen-v2__message">{message}<button onClick={() => setMessage('')}>×</button></div>}
+    <div className="leadgen-v2__body">
+      <section className="leadgen-v2__results">
+        <nav className="leadgen-v2__tabs"><button className={tab === 'leads' ? 'is-active' : ''} onClick={() => setTab('leads')}><List />Leads ({prospects.length})</button><button className={tab === 'saved' ? 'is-active' : ''} onClick={() => setTab('saved')}><Archive />Saved Searches ({campaigns.length})</button><button className={tab === 'history' ? 'is-active' : ''} onClick={() => setTab('history')}><History />Search History</button><button className={tab === 'exports' ? 'is-active' : ''} onClick={() => setTab('exports')}><Download />Exports</button></nav>
+        {tab === 'leads' ? <><div className="leadgen-v2__toolbar"><button onClick={() => void addToCrm()}><UserPlus />Add to CRM</button><button><Tag />Tag</button><button onClick={exportLeads}><Download />Export</button><button onClick={() => setMessage(`Removed ${deduplicateProspects()} duplicate lead records.`)}><RotateCcw />Deduplicate</button><button onClick={() => { selectedLeads.forEach((lead) => updateProspect(lead.id, { status: 'researching' })); setMessage(`Queued ${selectedLeads.length} selected leads for verification.`); }}><CheckCircle2 />Verify Leads</button><label><Search /><input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search leads..." /></label></div><div className="leadgen-v2__table-wrap"><table><thead><tr><th><input type="checkbox" checked={filtered.length > 0 && selected.length === filtered.length} onChange={toggleAll} /></th><th>#</th><th>Name</th><th>Company</th><th>Phone</th><th>Email</th><th>City</th><th>State</th><th>Source</th><th>Added</th></tr></thead><tbody>{filtered.map((lead, index) => <tr key={lead.id}><td><input type="checkbox" checked={selected.includes(lead.id)} onChange={() => setSelected((current) => current.includes(lead.id) ? current.filter((id) => id !== lead.id) : [...current, lead.id])} /></td><td>{index + 1}</td><td><strong>{lead.name}</strong></td><td>{lead.company || '—'}</td><td>{lead.phone || '—'}</td><td>{lead.email || '—'}</td><td>{lead.city || '—'}</td><td>{lead.state || '—'}</td><td><span className="leadgen-v2__source">{lead.source}</span></td><td>{new Date(lead.createdAt).toLocaleDateString()}</td></tr>)}</tbody></table>{!filtered.length && <div className="leadgen-v2__empty"><Users /><strong>No leads yet</strong><span>Add a lead or configure a connected source search.</span></div>}</div></> : tab === 'saved' || tab === 'history' ? <div className="leadgen-v2__saved">{campaigns.map((campaign) => <article key={campaign.id}><div><strong>{campaign.name}</strong><span>{campaign.audience}</span><small>{campaign.status} · {new Date(campaign.createdAt).toLocaleString()}</small></div><button onClick={() => deleteCampaign(campaign.id)}>Delete</button></article>)}{!campaigns.length && <div className="leadgen-v2__empty"><History /><strong>No saved searches</strong><span>Your real search configurations will appear here.</span></div>}</div> : <div className="leadgen-v2__empty"><Download /><strong>{exportCount} exports this session</strong><button onClick={exportLeads}>Export current leads</button></div>}
       </section>
+      <aside className="leadgen-v2__config"><nav><button className="is-active"><Target />Scrape & Generate</button><button><Filter />Filters</button><button><Settings2 />Automation</button></nav><div className="leadgen-v2__config-body"><header><div><Search /><strong>Search Configuration</strong></div><span>Lead Preset</span></header><label className="leadgen-v2__label">Lead Source <small>(select one or more)</small></label><div className="leadgen-v2__sources">{SOURCES.map((source) => <label className={sources.includes(source) ? 'is-active' : ''} key={source}><input type="checkbox" checked={sources.includes(source)} onChange={() => toggleSource(source)} />{source}<CheckCircle2 /></label>)}</div><div className="leadgen-v2__form-grid"><label>Search Type<select><option>Business Leads</option><option>People</option><option>Local Services</option></select></label><label>Keyword(s)<input value={keywords} onChange={(event) => setKeywords(event.target.value)} placeholder="roofing, contractors, home repair" /></label><label className="is-wide">Location<div className="leadgen-v2__location"><MapPin /><input value={location} onChange={(event) => setLocation(event.target.value)} placeholder="Austin, TX" /></div></label><label>Radius<select value={radius} onChange={(event) => setRadius(event.target.value)}><option>10 miles</option><option>25 miles</option><option>50 miles</option><option>100 miles</option></select></label></div><h3><SlidersHorizontal />Additional Filters</h3><div className="leadgen-v2__form-grid"><label>Industry<select value={industry} onChange={(event) => setIndustry(event.target.value)}><option>All Industries</option><option>Home Services</option><option>Real Estate</option><option>Professional Services</option><option>Healthcare</option></select></label><label>Business Size<select><option>Any Size</option><option>1–10</option><option>11–50</option><option>51–200</option></select></label><label>Maximum Leads<select value={maxLeads} onChange={(event) => setMaxLeads(event.target.value)}><option>100</option><option>500</option><option>1,000</option><option>5,000</option></select></label><label>Search Speed<select><option>Balanced</option><option>Conservative</option></select></label></div><div className="leadgen-v2__checks"><label><input type="checkbox" defaultChecked /> Remove duplicates</label><label><input type="checkbox" /> Enrich contact data</label><label><input type="checkbox" /> Verify email when available</label></div><button className="leadgen-v2__start" onClick={saveSearch}><Play />Save Search Configuration</button><p className="leadgen-v2__notice">Live collection starts only after approved provider API connections are configured. Deep Canvas will not fabricate results.</p></div></aside>
     </div>
-  );
+    {manualOpen && <div className="leadgen-v2__modal-backdrop" onMouseDown={() => setManualOpen(false)}><div className="leadgen-v2__modal" onMouseDown={(event) => event.stopPropagation()}><header><strong>Add a Lead</strong><button onClick={() => setManualOpen(false)}>×</button></header><div className="leadgen-v2__form-grid"><label>Name<input autoFocus value={manual.name} onChange={(event) => setManual({ ...manual, name: event.target.value })} /></label><label>Company<input value={manual.company} onChange={(event) => setManual({ ...manual, company: event.target.value })} /></label><label>Phone<input value={manual.phone} onChange={(event) => setManual({ ...manual, phone: event.target.value })} /></label><label>Email<input value={manual.email} onChange={(event) => setManual({ ...manual, email: event.target.value })} /></label><label>City<input value={manual.city} onChange={(event) => setManual({ ...manual, city: event.target.value })} /></label><label>State<input value={manual.state} onChange={(event) => setManual({ ...manual, state: event.target.value })} /></label></div><button className="leadgen-v2__start" onClick={createManual}>Save Lead</button></div></div>}
+  </div>;
 }
