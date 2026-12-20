@@ -1,111 +1,97 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Boxes, Clock3, Grid2X2, Layers3, Link2, MoreVertical, Network, Phone, Plus, Search, Settings2, ShieldCheck, Wrench, Zap } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Clock3, Code2, CreditCard, FolderKanban, Grid2X2, Link2, Megaphone, MessageCircle, Search, ShieldCheck, ShoppingCart, Star, Store, Users, Workflow, Wrench } from 'lucide-react';
 import { webRequest } from '../../services/webClient';
 
-type GoogleAccount = { id: string; email: string; connectedAt?: number; updatedAt?: number };
-type GoogleWorkspaceState = { configured: boolean; connected: boolean; email?: string; accounts?: GoogleAccount[]; emailComposeEnabled?: boolean };
-type CommunicationsState = { ringcentralConfigured?: boolean; ringcentral?: { connected?: boolean; displayName?: string } };
+type GoogleAccount = { id: string; email: string };
+type GoogleState = { configured: boolean; connected: boolean; accounts?: GoogleAccount[] };
+type CommState = { ringcentralConfigured?: boolean; ringcentral?: { connected?: boolean; displayName?: string } };
 type Status = 'connected' | 'configured' | 'not-connected' | 'not-configured';
-type Category = 'Calling' | 'Google' | 'Automation' | 'CRM' | 'Other';
-type Integration = { id: string; name: string; description: string; category: Category; status: Status; details: string; logo: string; logoClass: string };
+type View = 'all' | 'connected' | 'recommended' | 'marketplace';
+type Category = 'communication' | 'crm' | 'marketing' | 'finance' | 'ecommerce' | 'automation' | 'productivity' | 'development';
+type Integration = { id: string; name: string; description: string; category: Category; logo: string; logoClass: string; recommended?: boolean; popular?: boolean; status: Status; details: string };
+type CatalogItem = Omit<Integration, 'status' | 'details'>;
+type Props = { googleState: GoogleState; connectingGoogle: boolean; disconnectingGoogle: string; onConnectGoogle: () => void; onDisconnectGoogle: (account: GoogleAccount) => void; onMessage: (message: string) => void };
 
-type Props = {
-  googleState: GoogleWorkspaceState;
-  connectingGoogle: boolean;
-  disconnectingGoogle: string;
-  onConnectGoogle: () => void;
-  onDisconnectGoogle: (account: GoogleAccount) => void;
-  onMessage: (message: string) => void;
-};
+const CATEGORIES: Array<{ id: Category; name: string; description: string; icon: typeof MessageCircle; tone: string }> = [
+  { id: 'communication', name: 'Communication & Calling', description: 'Phone, SMS, video, and team messaging', icon: MessageCircle, tone: 'blue' },
+  { id: 'crm', name: 'CRM & Sales', description: 'Leads, pipelines, and customer management', icon: Users, tone: 'purple' },
+  { id: 'marketing', name: 'Marketing & Advertising', description: 'Ads, campaigns, email, and lead intake', icon: Megaphone, tone: 'pink' },
+  { id: 'finance', name: 'Payments & Finance', description: 'Payments, invoicing, and accounting', icon: CreditCard, tone: 'green' },
+  { id: 'ecommerce', name: 'E-commerce', description: 'Stores, orders, products, and fulfillment', icon: ShoppingCart, tone: 'orange' },
+  { id: 'automation', name: 'Automation & Workflows', description: 'Connect apps and automate processes', icon: Workflow, tone: 'violet' },
+  { id: 'productivity', name: 'Storage & Productivity', description: 'Files, calendars, documents, and workspaces', icon: FolderKanban, tone: 'cyan' },
+  { id: 'development', name: 'Development & Data', description: 'Code, databases, and custom applications', icon: Code2, tone: 'indigo' },
+];
 
-const CATEGORY_ICONS: Record<Category, typeof Phone> = { Calling: Phone, Google: Boxes, Automation: Network, CRM: Layers3, Other: Zap };
+const item = (id: string, name: string, description: string, category: Category, logo: string, logoClass: string, popular = false, recommended = false): CatalogItem => ({ id, name, description, category, logo, logoClass, popular, recommended });
+const CATALOG: CatalogItem[] = [
+  item('ringcentral', 'RingCentral', 'Calling, SMS, call activity, and dialer workflows.', 'communication', 'R', 'is-ringcentral', true),
+  item('twilio', 'Twilio', 'SMS automation, phone calls, and customer follow-ups.', 'communication', 'Tw', 'is-twilio', false, true),
+  item('slack', 'Slack', 'Team communication, notifications, and AI-assisted messaging.', 'communication', 'S', 'is-slack', true, true),
+  item('teams', 'Microsoft Teams', 'Meetings, messaging, and team collaboration.', 'communication', 'T', 'is-microsoft', false, true),
+  item('zoom', 'Zoom', 'Meeting scheduling, recordings, and transcripts.', 'communication', 'Z', 'is-zoom'),
+  item('hubspot', 'HubSpot', 'Contacts, sales pipelines, and marketing data.', 'crm', 'H', 'is-hubspot', true, true),
+  item('salesforce', 'Salesforce', 'Enterprise CRM and lead management.', 'crm', '☁', 'is-salesforce', true),
+  item('gohighlevel', 'GoHighLevel', 'CRM synchronization, funnels, and marketing automation.', 'crm', 'GHL', 'is-gohighlevel', false, true),
+  item('pipedrive', 'Pipedrive', 'Sales pipeline and deal tracking.', 'crm', 'p', 'is-pipedrive'),
+  item('meta', 'Meta Ads', 'Campaign performance, ad expenses, and lead intake.', 'marketing', 'M', 'is-meta', true, true),
+  item('googleads', 'Google Ads', 'Advertising analytics and campaign management.', 'marketing', 'A', 'is-google-ads', false, true),
+  item('tiktok', 'TikTok Ads', 'Lead generation and advertising performance.', 'marketing', '♪', 'is-tiktok', true),
+  item('mailchimp', 'Mailchimp', 'Email marketing, audiences, and campaign automation.', 'marketing', 'M', 'is-mailchimp'),
+  item('stripe', 'Stripe', 'Payments, subscriptions, invoices, and revenue tracking.', 'finance', 'S', 'is-stripe', true, true),
+  item('quickbooks', 'QuickBooks', 'Accounting, expenses, invoices, and financial reporting.', 'finance', 'qb', 'is-quickbooks', false, true),
+  item('square', 'Square', 'Payments, point of sale, customers, and invoices.', 'finance', '□', 'is-square'),
+  item('paypal', 'PayPal', 'Payments, transactions, disputes, and merchant reporting.', 'finance', 'P', 'is-paypal'),
+  item('shopify', 'Shopify', 'Orders, customers, products, and store analytics.', 'ecommerce', 'S', 'is-shopify', true, true),
+  item('woocommerce', 'WooCommerce', 'Store products, customers, orders, and fulfillment.', 'ecommerce', 'Woo', 'is-woocommerce'),
+  item('amazon', 'Amazon Seller', 'Marketplace orders, inventory, and seller analytics.', 'ecommerce', 'a', 'is-amazon'),
+  item('n8n', 'n8n', 'Advanced workflows and AI-powered business automation.', 'automation', 'n8n', 'is-n8n', true, true),
+  item('zapier', 'Zapier', 'Connect additional applications through automation.', 'automation', '✦', 'is-zapier', true, true),
+  item('make', 'Make', 'Visual business workflows and application automation.', 'automation', 'M', 'is-make'),
+  item('webhooks', 'Webhooks', 'Receive approved events from lead and business systems.', 'automation', '⌘', 'is-webhooks'),
+  item('google', 'Google Workspace', 'Calendar, Gmail, Sheets lead intake, and approved files.', 'productivity', 'G', 'is-google', true, true),
+  item('microsoft365', 'Microsoft 365', 'Outlook, calendars, Excel, OneDrive, and business email.', 'productivity', '▦', 'is-microsoft', true, true),
+  item('notion', 'Notion', 'Company knowledge bases, documentation, and SOPs.', 'productivity', 'N', 'is-notion'),
+  item('dropbox', 'Dropbox', 'File storage and document retrieval.', 'productivity', 'D', 'is-dropbox'),
+  item('docusign', 'DocuSign', 'Send contracts and track electronic signatures.', 'productivity', 'D', 'is-docusign', false, true),
+  item('github', 'GitHub', 'Development projects, repositories, and issue tracking.', 'development', 'GH', 'is-github', true),
+  item('vercel', 'Vercel', 'Deployments, domains, projects, and application analytics.', 'development', '▲', 'is-vercel'),
+  item('supabase', 'Supabase', 'Database access and custom application integrations.', 'development', 'S', 'is-supabase', false, true),
+  item('linea', 'Linea', 'Blockchain data and custom application connectivity.', 'development', 'L', 'is-linea'),
+];
 const statusLabel = (status: Status) => ({ connected: 'Connected', configured: 'Configured', 'not-connected': 'Not Connected', 'not-configured': 'Not Configured' }[status]);
 
 export function ConnectionsPanel({ googleState, connectingGoogle, disconnectingGoogle, onConnectGoogle, onDisconnectGoogle, onMessage }: Props) {
-  const [communications, setCommunications] = useState<CommunicationsState | null>(null);
-  const [category, setCategory] = useState<'All' | Category>('All');
+  const [communications, setCommunications] = useState<CommState | null>(null);
+  const [view, setView] = useState<View>('all');
+  const [category, setCategory] = useState<Category | null>(null);
   const [search, setSearch] = useState('');
-  const [googleOpen, setGoogleOpen] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  useEffect(() => { let active = true; void webRequest<CommState>('communications.state').then((value) => active && setCommunications(value)).catch(() => active && setCommunications(null)); return () => { active = false; }; }, []);
 
-  useEffect(() => {
-    let active = true;
-    void webRequest<CommunicationsState>('communications.state').then((state) => active && setCommunications(state)).catch(() => active && setCommunications(null));
-    return () => { active = false; };
-  }, []);
+  const integrations = useMemo<Integration[]>(() => CATALOG.map((entry) => {
+    if (entry.id === 'google') {
+      const count = (googleState.accounts || []).length;
+      return { ...entry, status: googleState.connected ? 'connected' : googleState.configured ? 'not-connected' : 'not-configured', details: count ? `${count} account${count === 1 ? '' : 's'} connected` : googleState.configured ? 'Ready to connect' : 'Server setup required' };
+    }
+    if (entry.id === 'ringcentral') {
+      const connected = Boolean(communications?.ringcentral?.connected), configured = Boolean(communications?.ringcentralConfigured);
+      return { ...entry, status: connected ? 'connected' : configured ? 'configured' : 'not-connected', details: connected ? `Connected${communications?.ringcentral?.displayName ? ` as ${communications.ringcentral.displayName}` : ''}` : configured ? 'Ready in Call settings' : 'Not connected' };
+    }
+    return { ...entry, status: 'not-connected', details: 'Available to configure' };
+  }), [communications, googleState]);
 
-  const integrations = useMemo<Integration[]>(() => {
-    const googleAccounts = googleState.accounts || [];
-    const ringCentralConnected = Boolean(communications?.ringcentral?.connected);
-    const ringCentralConfigured = Boolean(communications?.ringcentralConfigured);
-    return [
-      { id: 'ringcentral', name: 'RingCentral', description: 'Calling, call activity, and dialer workflows.', category: 'Calling', status: ringCentralConnected ? 'connected' : ringCentralConfigured ? 'configured' : 'not-connected', details: ringCentralConnected ? `Connected${communications?.ringcentral?.displayName ? ` as ${communications.ringcentral.displayName}` : ''}` : ringCentralConfigured ? 'Ready to connect in Call settings' : 'No connection configured', logo: 'R', logoClass: 'is-ringcentral' },
-      { id: 'google', name: 'Google Workspace', description: 'Calendar, Sheets lead intake, and approved files.', category: 'Google', status: googleState.connected ? 'connected' : googleState.configured ? 'not-connected' : 'not-configured', details: googleAccounts.length ? `${googleAccounts.length} account${googleAccounts.length === 1 ? '' : 's'} connected` : googleState.configured ? 'Connect a Google account' : 'Server setup required', logo: 'G', logoClass: 'is-google' },
-      { id: 'dialerbee', name: 'DialerBee', description: 'Optional dialer provider for selected teams.', category: 'Calling', status: 'not-connected', details: 'No connection configured', logo: 'B', logoClass: 'is-dialerbee' },
-      { id: 'webhooks', name: 'Webhooks', description: 'Receive approved events from lead and business systems.', category: 'Automation', status: 'not-configured', details: 'Set up event endpoints', logo: '⌘', logoClass: 'is-webhooks' },
-      { id: 'hubspot', name: 'HubSpot', description: 'Sync leads, contacts, and deals to HubSpot.', category: 'CRM', status: 'not-connected', details: 'Connect your HubSpot account', logo: 'H', logoClass: 'is-hubspot' },
-      { id: 'salesforce', name: 'Salesforce', description: 'Enterprise CRM and lead management.', category: 'CRM', status: 'not-connected', details: 'Connect your Salesforce account', logo: '☁', logoClass: 'is-salesforce' },
-      { id: 'pipedrive', name: 'Pipedrive', description: 'Sales pipeline and deal tracking.', category: 'CRM', status: 'not-connected', details: 'Connect your Pipedrive account', logo: 'p', logoClass: 'is-pipedrive' },
-    ];
-  }, [communications, googleState]);
+  const connected = integrations.filter((entry) => entry.status === 'connected').length;
+  const configured = integrations.filter((entry) => entry.status === 'configured').length;
+  const needle = search.trim().toLowerCase();
+  const results = integrations.filter((entry) => (view !== 'connected' || entry.status === 'connected') && (view !== 'recommended' || entry.recommended) && (!category || entry.category === category) && (!needle || `${entry.name} ${entry.description} ${CATEGORIES.find((value) => value.id === entry.category)?.name}`.toLowerCase().includes(needle)));
+  const showResults = view !== 'all' || Boolean(category) || Boolean(needle);
+  const open = (entry: Integration) => { setSelected((current) => current === entry.id ? null : entry.id); if (!['google', 'ringcentral'].includes(entry.id)) onMessage(`${entry.name} is available in the marketplace. Its authorization workflow has not been configured for this workspace yet.`); };
 
-  const filtered = integrations.filter((item) => {
-    const needle = search.trim().toLowerCase();
-    return (category === 'All' || item.category === category) && (!needle || `${item.name} ${item.description} ${item.category}`.toLowerCase().includes(needle));
-  });
-  const connected = integrations.filter((item) => item.status === 'connected').length;
-  const configured = integrations.filter((item) => item.status === 'configured').length;
-  const notConnected = integrations.length - connected - configured;
-  const categoryCounts = integrations.reduce<Record<string, number>>((counts, item) => ({ ...counts, [item.category]: (counts[item.category] || 0) + 1 }), {});
-
-  const manage = (integration: Integration) => {
-    if (integration.id === 'google') return setGoogleOpen((open) => !open);
-    if (integration.id === 'ringcentral') return onMessage('Use Call in the top navigation to manage your RingCentral connection.');
-    onMessage(`${integration.name} is in the integration catalog but is not configured for this workspace yet.`);
-  };
-
-  return <div className="connections-page">
-    <section className="connections-hero">
-      <div className="connections-hero__title"><span className="connections-hero__icon"><Link2 /></span><div><h1>Connections</h1><p>Integrate and manage the business services for your workspace.</p></div></div>
-      <div className="connections-stats">
-        <div><Link2 className="is-green" /><strong>{connected}</strong><span>Connected</span></div>
-        <div><Wrench /><strong>{configured}</strong><span>Configured</span></div>
-        <div><Clock3 className="is-amber" /><strong>{notConnected}</strong><span>Not Connected</span></div>
-        <div><Grid2X2 /><strong>{integrations.length}</strong><span>Total Integrations</span></div>
-      </div>
-    </section>
-
-    <section className="connections-toolbar">
-      <div className="connections-filters" role="tablist" aria-label="Integration categories">
-        {(['All', 'Calling', 'Google', 'Automation', 'CRM', 'Other'] as const).map((item) => {
-          const Icon = item === 'All' ? Grid2X2 : CATEGORY_ICONS[item];
-          const count = item === 'All' ? integrations.length : (categoryCounts[item] || 0);
-          return <button key={item} className={category === item ? 'is-active' : ''} onClick={() => setCategory(item)}><Icon /> {item === 'All' ? 'All Integrations' : item} ({count})</button>;
-        })}
-      </div>
-      <div className="connections-toolbar__actions"><label><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search integrations..." /></label><button className="connections-add" onClick={onConnectGoogle} disabled={!googleState.configured || connectingGoogle}><Plus /> {connectingGoogle ? 'Opening Google…' : 'Add Integrations'}</button></div>
-    </section>
-
-    <section className="connections-table" aria-label="Workspace integrations">
-      <div className="connections-table__head"><span>Integration</span><span>Category</span><span>Status</span><span>Connection Details</span><span>Actions</span></div>
-      {filtered.map((integration) => {
-        const CategoryIcon = CATEGORY_ICONS[integration.category];
-        const enabled = integration.status === 'connected' || integration.status === 'configured';
-        return <div className="connections-row-wrap" key={integration.id}>
-          <article className="connections-row">
-            <div className="connections-integration"><span className={`connections-logo ${integration.logoClass}`}>{integration.logo}</span><div><strong>{integration.name}</strong><p>{integration.description}</p></div></div>
-            <div><span className="connections-category"><CategoryIcon />{integration.category}</span></div>
-            <div><span className={`connections-status is-${integration.status}`}><i />{statusLabel(integration.status)}</span></div>
-            <div className="connections-details">{integration.details}</div>
-            <div className="connections-actions"><button aria-label={`Manage ${integration.name}`} onClick={() => manage(integration)}><Settings2 /></button><button aria-label={`More ${integration.name} options`} onClick={() => manage(integration)}><MoreVertical /></button><button className={`connections-toggle ${enabled ? 'is-on' : ''}`} aria-label={`${integration.name} ${enabled ? 'enabled' : 'disabled'}`} aria-pressed={enabled} onClick={() => manage(integration)}><span /></button></div>
-          </article>
-          {integration.id === 'google' && googleOpen && <div className="connections-google-panel">
-            <div className="connections-google-panel__heading"><div><strong>Connected Google accounts</strong><p>Calendar and Gmail permissions are managed separately for each signed-in user.</p></div><button className="connections-add is-small" onClick={onConnectGoogle} disabled={!googleState.configured || connectingGoogle}><Plus /> Add Google account</button></div>
-            {(googleState.accounts || []).length ? (googleState.accounts || []).map((account) => <div className="connections-account" key={account.id}><div><span className="connections-logo is-google">G</span><div><strong>{account.email}</strong><p>Calendar and Gmail connected</p></div></div><button disabled={disconnectingGoogle === account.id} onClick={() => onDisconnectGoogle(account)}>{disconnectingGoogle === account.id ? 'Disconnecting…' : 'Disconnect'}</button></div>) : <p className="connections-google-panel__empty">No Google accounts connected.</p>}
-          </div>}
-        </div>;
-      })}
-      {!filtered.length && <div className="connections-empty"><Search /><strong>No integrations found</strong><span>Try a different search or category.</span></div>}
-    </section>
+  return <div className="connections-page connections-marketplace">
+    <section className="connections-hero"><div className="connections-hero__title"><span className="connections-hero__icon"><Link2 /></span><div><h1>Connections</h1><p>Integrate and manage the business services for your workspace.</p></div></div><div className="connections-stats"><div><CheckCircle2 className="is-green" /><strong>{connected}</strong><span>Connected</span></div><div><Wrench /><strong>{configured}</strong><span>Configured</span></div><div><Clock3 className="is-amber" /><strong>{integrations.length - connected - configured}</strong><span>Not Connected</span></div><div><Grid2X2 /><strong>{integrations.length}</strong><span>Available</span></div></div></section>
+    <section className="marketplace-toolbar"><div className="marketplace-tabs"><button className={view === 'all' ? 'is-active' : ''} onClick={() => { setView('all'); setCategory(null); }}><Grid2X2 />All Integrations</button><button className={view === 'connected' ? 'is-active' : ''} onClick={() => { setView('connected'); setCategory(null); }}><CheckCircle2 />Connected ({connected})</button><button className={view === 'recommended' ? 'is-active' : ''} onClick={() => { setView('recommended'); setCategory(null); }}><Star />Recommended</button><button className={view === 'marketplace' ? 'is-active' : ''} onClick={() => { setView('marketplace'); setCategory(null); }}><Store />Marketplace</button></div><label className="marketplace-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search integrations, apps, or categories..." /></label></section>
+    {!showResults ? <><section className="marketplace-categories">{CATEGORIES.map((entry) => { const Icon = entry.icon, count = integrations.filter((value) => value.category === entry.id).length; return <button key={entry.id} onClick={() => { setCategory(entry.id); setView('marketplace'); }}><span className={`marketplace-category-icon is-${entry.tone}`}><Icon /></span><span><strong>{entry.name}</strong><small>{entry.description}</small><i>{count} integrations</i></span><ChevronRight /></button>; })}</section><section className="popular-integrations"><header><h2>Popular Integrations</h2><button onClick={() => setView('marketplace')}>View Marketplace <ChevronRight /></button></header><div>{integrations.filter((entry) => entry.popular).slice(0, 10).map((entry) => <button key={entry.id} onClick={() => open(entry)}><span className={`marketplace-logo ${entry.logoClass}`}>{entry.logo}</span><strong>{entry.name}</strong><span className={`marketplace-status is-${entry.status}`}><i />{statusLabel(entry.status)}</span></button>)}</div></section></> : <section className="marketplace-results"><header><div><h2>{category ? CATEGORIES.find((entry) => entry.id === category)?.name : view === 'connected' ? 'Connected Integrations' : view === 'recommended' ? 'Recommended Integrations' : 'Integration Marketplace'}</h2><p>{results.length} integration{results.length === 1 ? '' : 's'} available</p></div>{category && <button onClick={() => setCategory(null)}>View all categories</button>}</header><div className="marketplace-grid">{results.map((entry) => <article key={entry.id} className={selected === entry.id ? 'is-open' : ''}><button className="marketplace-card-main" onClick={() => open(entry)}><span className={`marketplace-logo ${entry.logoClass}`}>{entry.logo}</span><span><strong>{entry.name}</strong><small>{entry.description}</small></span><ChevronRight /></button><div className="marketplace-card-footer"><span className={`marketplace-status is-${entry.status}`}><i />{statusLabel(entry.status)}</span><span>{entry.details}</span></div>{selected === entry.id && entry.id === 'google' && <div className="marketplace-account-panel"><div><strong>Google Workspace accounts</strong><button onClick={onConnectGoogle} disabled={!googleState.configured || connectingGoogle}>{connectingGoogle ? 'Opening Google…' : 'Add Google account'}</button></div>{(googleState.accounts || []).length ? (googleState.accounts || []).map((account) => <div className="marketplace-account" key={account.id}><span><strong>{account.email}</strong><small>Calendar and Gmail connected</small></span><button disabled={disconnectingGoogle === account.id} onClick={() => onDisconnectGoogle(account)}>{disconnectingGoogle === account.id ? 'Disconnecting…' : 'Disconnect'}</button></div>) : <p>No Google accounts connected.</p>}</div>}{selected === entry.id && entry.id === 'ringcentral' && <div className="marketplace-account-panel"><p>Use <strong>Call</strong> in the top navigation to manage RingCentral authorization and phone settings.</p></div>}</article>)}</div>{!results.length && <div className="connections-empty"><Search /><strong>No integrations found</strong><span>Try a different search or view.</span></div>}</section>}
     <footer className="connections-safe"><ShieldCheck /><strong>Tenant-Safe Connections</strong><i /><span>Each company authorizes its own services. Connection tokens are encrypted and never shared across tenants.</span></footer>
   </div>;
 }
