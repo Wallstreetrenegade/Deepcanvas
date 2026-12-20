@@ -4,6 +4,7 @@ import { getApiBase } from '../../utils/env';
 import { TeamSettings } from '../TeamSettings';
 import { ConnectionsPanel } from './ConnectionsPanel';
 import { SkillsLibrary } from './SkillsLibrary';
+import { ModelsApiPanel } from './ModelsApiPanel';
 import './AgentSettings.css';
 
 export type AgentSettingsSection = 'skills' | 'connections' | 'models' | 'soul' | 'memory' | 'activity' | 'team';
@@ -369,7 +370,25 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
         </div>
       )}
 
-      {section === 'models' && (
+      {section === 'models' && <ModelsApiPanel
+        credential={credential}
+        provider={provider}
+        model={model}
+        apiBase={apiBase}
+        apiKey={apiKey}
+        saving={saving}
+        testing={testing}
+        onProvider={setProvider}
+        onModel={setModel}
+        onApiBase={setApiBase}
+        onApiKey={setApiKey}
+        onSave={() => void saveCredential()}
+        onTest={() => void testCredential()}
+        onRemove={() => void removeCredential()}
+        onMessage={(value) => { setError(''); setMessage(value); }}
+      />}
+
+      {false && (
         <>
           <div className="agent-settings__security"><KeyRound size={22} /><div><strong>Encrypted credential vault</strong><p>Your API key is encrypted on the server, scoped to your account, excluded from API responses, and never stored in this browser after submission.</p></div></div>
           <div className="agent-settings__form agent-settings__credential-form">
