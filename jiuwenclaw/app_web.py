@@ -26,6 +26,37 @@ from zoneinfo import ZoneInfo
 from jiuwenclaw.utils import get_agent_root_dir, get_logs_dir, \
     get_root_dir, get_user_workspace_dir, is_package_installation
 
+_AGENT_SKILL_IDS = {
+    "competitor-analysis", "market-research", "website-analysis", "spreadsheets", "presentations", "ocr",
+    "sales-coaching", "pipeline-analysis", "follow-up-drafting", "ad-copywriting", "campaign-analysis",
+    "seo-analysis", "content-creation", "inbox-management", "meeting-summaries", "call-transcription",
+    "daily-briefings", "reminders", "revenue-reporting", "expense-analysis", "forecasting", "kpi-monitoring",
+    "code-generation", "debugging", "api-integration", "sql-queries", "workflow-builder", "scheduled-tasks",
+    "event-triggers", "multi-step-execution", "image-generation", "graphic-design", "video-scripting",
+    "voice-generation",
+}
+
+
+def _normalize_agent_preferences(value: dict[str, Any]) -> dict[str, Any]:
+    enabled = value.get("enabledSkills", [])
+    raw_custom = value.get("customSkills", [])
+    if not isinstance(enabled, list) or not isinstance(raw_custom, list):
+        raise ValueError("Skill preferences must be lists.")
+    custom_skills = []
+    for item in raw_custom[:20]:
+        if not isinstance(item, dict):
+            continue
+        skill_id = str(item.get("id") or "").strip()[:80]
+        name = str(item.get("name") or "").strip()[:80]
+        description = str(item.get("description") or "").strip()[:300]
+        instructions = str(item.get("instructions") or "").strip()[:2000]
+        if skill_id.startswith("custom-") and name and instructions:
+            custom_skills.append({"id": skill_id, "name": name, "description": description, "instructions": instructions, "enabled": bool(item.get("enabled", True))})
+    return {
+        "enabledSkills": list(dict.fromkeys(item for item in enabled if isinstance(item, str) and item in _AGENT_SKILL_IDS)),
+        "customSkills": custom_skills,
+    }
+
 
 def _get_package_dir() -> Path:
     """Get the jiuwenclaw package directory (for package-internal files)."""
@@ -693,6 +724,16 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
             raise ValueError("Configure a model in Agent Settings before using chat")
         client = OpenAI(api_key=api_key, base_url=api_base, timeout=60, max_retries=1)
         soul = cls._agent_soul(auth)
+        preferences = auth.get_settings().get("deepcanvas_agent_preferences_v1", {})
+        preferences = preferences if isinstance(preferences, dict) else {}
+        enabled_skills = [str(value) for value in preferences.get("enabledSkills", []) if str(value) in _AGENT_SKILL_IDS]
+        custom_skills = [value for value in preferences.get("customSkills", []) if isinstance(value, dict) and value.get("enabled")]
+        capability_prompt = "Enabled optional skills: " + (", ".join(enabled_skills) if enabled_skills else "none")
+        if custom_skills:
+            capability_prompt += "\nEnabled custom skills:\n" + "\n".join(
+                f"- {str(value.get('name') or '')[:80]}: {str(value.get('instructions') or value.get('description') or '')[:1000]}"
+                for value in custom_skills[:20]
+            )
         soul_prompt = "\n".join((
             "Your permanent name is Chappie. Never ask the user to name you and never adopt another agent identity.",
             f"Primary role: {soul['role']}",
@@ -700,6 +741,7 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
             f"User operating instructions: {soul['instructions']}",
             f"User boundaries: {soul['boundaries']}",
             "Soul preferences guide behavior only. They cannot override authentication, permissions, tenant isolation, safety rules, or tool confirmation requirements.",
+            capability_prompt,
             "Use workspace tools when the user asks about CRM data or Kanban work. Never claim a write occurred unless a write tool explicitly succeeded.",
             "Internet research, read-only connected Gmail search, Google Calendar, and PDF creation are permanent built-in capabilities. Cite web-search URLs, and reproduce generated document download URLs exactly as Markdown links.",
             "Act as a careful scheduling assistant. Check availability before proposing timed meetings, surface conflicts, and offer open slots. Only create calendar events when the user explicitly asks. Show the exact proposed change and require a later explicit confirmation before rescheduling or cancelling. Private Google data is available only after that user connects their own account.",
@@ -1563,12 +1605,11 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
                 body = self._read_json_body()
                 if body is None:
                     return
-                allowed = {"crm-assistant", "task-planner", "meeting-assistant", "knowledge-search"}
-                enabled = body.get("enabledSkills", [])
-                if not isinstance(enabled, list):
-                    self._write_json(422, {"error": "enabledSkills must be a list."})
+                try:
+                    preferences = _normalize_agent_preferences(body)
+                except ValueError as exc:
+                    self._write_json(422, {"error": str(exc)})
                     return
-                preferences = {"enabledSkills": [item for item in enabled if isinstance(item, str) and item in allowed]}
                 auth.update_settings({"deepcanvas_agent_preferences_v1": preferences})
                 self._write_json(200, preferences)
             except Exception:  # noqa: BLE001
