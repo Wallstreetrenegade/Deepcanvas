@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Activity, Bot, Brain, CalendarDays, Check, FileText, Globe2, KeyRound, Link2, Mail, MonitorCog, Save, ShieldCheck, Sparkles } from 'lucide-react';
 import { getApiBase } from '../../utils/env';
 import { TeamSettings } from '../TeamSettings';
+import { ConnectionsPanel } from './ConnectionsPanel';
 import './AgentSettings.css';
 
 export type AgentSettingsSection = 'skills' | 'connections' | 'models' | 'soul' | 'memory' | 'activity' | 'team';
@@ -316,7 +317,16 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
         </div>
       )}
 
-      {section === 'connections' && (
+      {section === 'connections' && <ConnectionsPanel
+        googleState={googleState}
+        connectingGoogle={connectingGoogle}
+        disconnectingGoogle={disconnectingGoogle}
+        onConnectGoogle={() => void connectGoogle()}
+        onDisconnectGoogle={(account) => void disconnectGoogle(account)}
+        onMessage={(value) => { setError(''); setMessage(value); }}
+      />}
+
+      {false && (
         <div className="agent-settings__grid">
           {CONNECTIONS.map((connection) => {
             const isGoogle = connection.name === 'Google Workspace';
