@@ -3,6 +3,7 @@ import { Activity, Bot, Brain, CalendarDays, Check, FileText, Globe2, KeyRound, 
 import { getApiBase } from '../../utils/env';
 import { TeamSettings } from '../TeamSettings';
 import { ConnectionsPanel } from './ConnectionsPanel';
+import { SkillsLibrary } from './SkillsLibrary';
 import './AgentSettings.css';
 
 export type AgentSettingsSection = 'skills' | 'connections' | 'models' | 'soul' | 'memory' | 'activity' | 'team';
@@ -250,6 +251,21 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
     }
   };
 
+  const toggleSkill = async (skillId: string, enabled: boolean) => {
+    const previous = preferences.enabledSkills;
+    const next = enabled ? Array.from(new Set([...previous, skillId])) : previous.filter((id) => id !== skillId);
+    setPreferences((current) => ({ ...current, enabledSkills: next }));
+    setSaving(true); setError(''); setMessage('');
+    try {
+      const saved = await agentApi<Pick<AgentPreferences, 'enabledSkills'>>('/preferences', { method: 'PUT', body: JSON.stringify({ enabledSkills: next }) });
+      setPreferences((current) => ({ ...current, enabledSkills: saved.enabledSkills }));
+      setMessage(`${enabled ? 'Enabled' : 'Disabled'} ${skillId.replace(/-/g, ' ')}.`);
+    } catch (reason) {
+      setPreferences((current) => ({ ...current, enabledSkills: previous }));
+      setError(reason instanceof Error ? reason.message : 'Skill permissions could not be saved.');
+    } finally { setSaving(false); }
+  };
+
   const heading = useMemo(() => ({
     skills: ['Skills', 'Foundational Chappie capabilities included for every user.'],
     connections: ['Connections', 'Manage the business services available to the agent.'],
@@ -303,7 +319,14 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
       {error && <div className="agent-settings__notice agent-settings__notice--error">{error}</div>}
       {message && <div className="agent-settings__notice"><Check size={16} /> {message}</div>}
 
-      {section === 'skills' && (
+      {section === 'skills' && <SkillsLibrary
+        enabledSkills={preferences.enabledSkills}
+        saving={saving}
+        onToggle={(skillId, enabled) => void toggleSkill(skillId, enabled)}
+        onCreate={() => { setError(''); setMessage('Custom skill creation is managed through the approved Skills workflow.'); }}
+      />}
+
+      {false && (
         <div className="agent-settings__grid">
           {SKILLS.map((skill) => {
             const Icon = skill.icon;
