@@ -55,11 +55,13 @@ const MODELS = [
 
 type ModelCredential = {
   configured: boolean;
+  managedDefault?: boolean;
   provider?: string;
   model?: string;
   apiBase?: string;
   keyHint?: string;
   lastTestOk?: boolean | null;
+  lastTestedAt?: string;
 };
 
 type GoogleAccount = { id: string; email: string; connectedAt?: number; updatedAt?: number };
@@ -288,7 +290,7 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
 
   const testCredential = async () => {
     setTesting(true); setError(''); setMessage('');
-    try { await agentApi('/model-credential/test', { method: 'POST' }); setCredential((current) => ({ ...current, lastTestOk: true })); setMessage('Connection succeeded. Chat can use this model.'); }
+    try { const value = await agentApi<ModelCredential>('/model-credential/test', { method: 'POST' }); setCredential(value); setMessage('Connection succeeded. Chat can use this model.'); }
     catch (reason) { setCredential((current) => ({ ...current, lastTestOk: false })); setError(reason instanceof Error ? reason.message : 'Connection test failed.'); }
     finally { setTesting(false); }
   };

@@ -382,6 +382,8 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
     @staticmethod
     def _public_agent_model_config(auth) -> dict[str, Any]:
         config = auth.get_agent_model_config()
+        test_state = auth.get_settings().get("agent_model_test_v1", {})
+        test_state = test_state if isinstance(test_state, dict) else {}
         api_key = str(config.get("api_key") or "")
         configured = all(str(config.get(key) or "").strip() for key in ("model_provider", "model", "api_base", "api_key"))
         return {
@@ -391,6 +393,8 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
             "apiBase": str(config.get("api_base") or ""),
             "managedDefault": bool(config.get("managed_default")),
             "keyHint": f"••••{api_key[-4:]}" if api_key else "",
+            "lastTestOk": test_state.get("ok") if isinstance(test_state.get("ok"), bool) else None,
+            "lastTestedAt": str(test_state.get("testedAt") or ""),
         }
 
     @staticmethod
@@ -1493,8 +1497,13 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
             auth, context = authenticated
             try:
                 if parsed.path.endswith("/test"):
-                    self._run_agent_completion(auth, [{"role": "user", "content": "Reply with OK."}], 8)
-                    self._write_json(200, {"ok": True})
+                    try:
+                        self._run_agent_completion(auth, [{"role": "user", "content": "Reply with OK."}], 8)
+                    except Exception:
+                        auth.update_settings({"agent_model_test_v1": {"ok": False, "testedAt": datetime.now(tz=ZoneInfo("UTC")).isoformat()}})
+                        raise
+                    auth.update_settings({"agent_model_test_v1": {"ok": True, "testedAt": datetime.now(tz=ZoneInfo("UTC")).isoformat()}})
+                    self._write_json(200, self._public_agent_model_config(auth))
                     return
                 body = self._read_json_body()
                 if body is None:
@@ -1605,12 +1614,16 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
                 model = str(body.get("model") or "").strip()
                 api_base = str(body.get("apiBase") or "").strip().rstrip("/")
                 api_key = str(body.get("apiKey") or "").strip()
+                current = auth.get_agent_model_config()
+                if not api_key and not current.get("managed_default") and str(current.get("model_provider") or "") == provider:
+                    api_key = str(current.get("api_key") or "").strip()
                 allow_private = os.getenv("DEEPCANVAS_ALLOW_PRIVATE_MODEL_HOSTS", "false").lower() == "true"
                 valid_base = api_base.startswith("https://") or (allow_private and api_base.startswith(("http://localhost", "http://127.0.0.1")))
                 if provider not in {"openai", "openai-compatible"} or not model or not api_key or not valid_base:
                     self._write_json(422, {"error": "Provider, model, API key, and a secure API base are required."})
                     return
                 auth.update_agent_model_config({"model_provider": provider, "model": model, "api_base": api_base, "api_key": api_key})
+                auth.update_settings({"agent_model_test_v1": {"ok": None, "testedAt": ""}})
                 self._write_json(200, self._public_agent_model_config(auth))
             except Exception:  # noqa: BLE001
                 self.logger.exception("Agent credential save failed")
