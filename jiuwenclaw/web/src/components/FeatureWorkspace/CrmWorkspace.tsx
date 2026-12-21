@@ -319,10 +319,12 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
   }, [hydrate]);
 
   useEffect(() => {
-    if (hydrationStatus !== 'ready') return;
+    if (hydrationStatus === 'idle' || hydrationStatus === 'loading') return;
     const refresh = () => void refreshFromServer();
     // CRM is a shared workspace. Pull teammate uploads/edits quickly and keep
-    // this independent from the chat WebSocket connection.
+    // this independent from the chat WebSocket connection. Run immediately
+    // and continue from the cached/error state after transient API failures.
+    refresh();
     const timer = window.setInterval(refresh, 3000);
     window.addEventListener('focus', refresh);
     return () => {

@@ -222,6 +222,7 @@ interface PowerDialerMutationResponse extends PiStateResponse {
 
 let crmWritesInFlight = 0;
 let crmLocalRevision = 0;
+let crmRefreshInFlight = false;
 let powerDialerMutationChain: Promise<void> = Promise.resolve();
 const powerDialerPendingLeadIds = new Set<string>();
 let powerDialerClearPending = false;
@@ -1430,7 +1431,11 @@ export const useCrmStore = create<CrmState>((set, get) => ({
     // Sheet imports and teammate edits happen outside this browser. Pull the
     // canonical team snapshot without blanking the CRM or changing the user's
     // personal filters/sort while they are working.
-    if (get().hydrationStatus !== 'ready' || crmWritesInFlight > 0) return;
+    // A transient first-load failure falls back to the browser cache. Keep
+    // retrying from that error state so a teammate is never stranded on an
+    // old lead snapshot after the API or network recovers.
+    if (get().hydrationStatus === 'loading' || crmWritesInFlight > 0 || crmRefreshInFlight) return;
+    crmRefreshInFlight = true;
     const revisionAtStart = crmLocalRevision;
     try {
       const response = await fetchCrmState();
@@ -1455,6 +1460,8 @@ export const useCrmStore = create<CrmState>((set, get) => ({
     } catch (error) {
       // Keep the last good CRM visible. The next interval/focus event retries.
       set({ hydrationError: error instanceof Error ? error.message : 'CRM refresh failed' });
+    } finally {
+      crmRefreshInFlight = false;
     }
   },
 
