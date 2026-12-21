@@ -21,6 +21,7 @@ import { SkillsLibrary } from "./SkillsLibrary";
 import { ModelsApiPanel } from "./ModelsApiPanel";
 import { SoulPanel, type SoulSettings } from "./SoulPanel";
 import { MemoryPanel, type MemoryRecord } from "./MemoryPanel";
+import { ActivityPanel, type ActivityRecord } from "./ActivityPanel";
 import "./AgentSettings.css";
 
 export type AgentSettingsSection =
@@ -161,15 +162,6 @@ type GoogleWorkspaceState = {
   accounts?: GoogleAccount[];
   emailComposeEnabled?: boolean;
 };
-type AgentActivity = {
-  tenantId: string;
-  role: string;
-  tool: string;
-  capability: string;
-  outcome: string;
-  durationMs: number;
-  createdAt: number;
-};
 function authToken(): string {
   try {
     return (
@@ -257,7 +249,7 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
   });
   const [connectingGoogle, setConnectingGoogle] = useState(false);
   const [disconnectingGoogle, setDisconnectingGoogle] = useState("");
-  const [activity, setActivity] = useState<AgentActivity[]>([]);
+  const [activity, setActivity] = useState<ActivityRecord[]>([]);
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
 
   useEffect(() => {
@@ -295,7 +287,7 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
     if (section !== "activity") return;
     let active = true;
     setLoading(true);
-    void agentApi<{ activity: AgentActivity[] }>("/activity?limit=150")
+    void agentApi<{ activity: ActivityRecord[] }>("/activity?limit=500")
       .then(
         (value) =>
           active &&
@@ -1097,7 +1089,9 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
         />
       )}
 
-      {section === "activity" && (
+      {section === "activity" && <ActivityPanel activity={activity} loading={loading} />}
+
+      {false && (
         <div className="agent-settings__activity">
           <div className="agent-settings__info">
             <ShieldCheck size={20} />
