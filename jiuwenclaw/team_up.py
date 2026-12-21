@@ -242,7 +242,9 @@ def _user_summary(con: sqlite3.Connection, user_id: str) -> dict[str, str]:
 def _team_payload(con: sqlite3.Connection, team_id: str, current_user_id: str) -> dict[str, Any]:
     team = con.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
     members = con.execute(
-        "SELECT user_id, role, joined_at FROM team_members WHERE team_id = ? ORDER BY joined_at",
+        """SELECT m.user_id, m.role, m.joined_at,
+                  COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.user_id = m.user_id), m.joined_at) AS last_active
+           FROM team_members m WHERE m.team_id = ? ORDER BY m.joined_at""",
         (team_id,),
     ).fetchall()
     features = [row["feature"] for row in con.execute(
@@ -260,7 +262,7 @@ def _team_payload(con: sqlite3.Connection, team_id: str, current_user_id: str) -
         "ownerUserId": team["owner_user_id"],
         "features": features,
         "members": [
-            {**_user_summary(con, row["user_id"]), "role": row["role"], "joinedAt": row["joined_at"]}
+            {**_user_summary(con, row["user_id"]), "role": row["role"], "joinedAt": row["joined_at"], "lastActive": row["last_active"]}
             for row in members
         ],
         "pendingInvites": [{

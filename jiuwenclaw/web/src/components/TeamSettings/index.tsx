@@ -1,148 +1,49 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Crown, MailPlus, RefreshCw, ShieldCheck, Trash2, UserCog, Users } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Crown, Filter, Grid2X2, Layers3, List, MailPlus, MoreHorizontal, Pencil, RefreshCw, Search, Send, Settings, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
 import { webClient, webRequest } from '../../services/webClient';
 import './TeamSettings.css';
 
 type Role = 'owner' | 'admin' | 'member' | 'viewer';
-type Member = { id: string; email: string; displayName: string; role: Role; joinedAt: number };
+type Member = { id: string; email: string; displayName: string; role: Role; joinedAt: number; lastActive?: number };
 type Invite = { id: string; email: string; role: Role; status: string; createdAt: number; expiresAt: number };
 type Team = { id: string; name: string; ownerUserId: string; currentRole: Role; canManage: boolean; isOwner: boolean; members: Member[]; pendingInvites: Invite[] };
 type TeamState = { teams: Team[]; roles: Array<{ id: Exclude<Role, 'owner'>; name: string; description: string }> };
-type InviteResult = { inviteUrl: string; emailSent: boolean };
-
+type View = 'members' | 'roles' | 'invites' | 'teams';
 const EMPTY: TeamState = { teams: [], roles: [] };
 const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', admin: 'Admin', member: 'Member', viewer: 'Viewer' };
+const initials = (member: Member) => (member.displayName || member.email).split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase();
+const relativeTime = (stamp: number) => { const seconds = Math.max(0, Date.now() / 1000 - stamp); return seconds < 60 ? 'Just now' : seconds < 3600 ? `${Math.floor(seconds / 60)} min ago` : seconds < 86400 ? `${Math.floor(seconds / 3600)} hr ago` : `${Math.floor(seconds / 86400)} days ago`; };
 
 export function TeamSettings() {
-  const [state, setState] = useState<TeamState>(EMPTY);
-  const [teamId, setTeamId] = useState('');
-  const [email, setEmail] = useState('');
-  const [role, setRole] = useState<Exclude<Role, 'owner'>>('member');
-  const [busy, setBusy] = useState('');
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
-  const [lastInviteUrl, setLastInviteUrl] = useState('');
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const value = await webRequest<TeamState>('team_up.state', {}, { timeoutMs: 15000 });
-      setState(value);
-      setError('');
-      setTeamId((current) => value.teams.some((team) => team.id === current) ? current : value.teams[0]?.id || '');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    const run = () => void load().catch((reason) => setError(reason instanceof Error ? reason.message : 'Team could not be loaded.'));
-    run();
-    return webClient.onStateChange((connectionState) => {
-      if (connectionState === 'ready') run();
-    });
-  }, [load]);
-
-  useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get('invite');
-    if (!token) return;
-    setBusy('accept');
-    void webRequest('team_up.accept_workspace_invite', { token }, { timeoutMs: 15000 })
-      .then(async () => {
-        window.history.replaceState({}, '', window.location.pathname);
-        setNotice('Invitation accepted. Welcome to your workspace.');
-        await load();
-      })
-      .catch((reason) => setError(reason instanceof Error ? reason.message : 'Invitation could not be accepted.'))
-      .finally(() => setBusy(''));
-  }, [load]);
-
+  const [state, setState] = useState<TeamState>(EMPTY), [teamId, setTeamId] = useState(''), [email, setEmail] = useState('');
+  const [role, setRole] = useState<Exclude<Role, 'owner'>>('member'), [busy, setBusy] = useState(''), [notice, setNotice] = useState(''), [error, setError] = useState('');
+  const [inviteUrl, setInviteUrl] = useState(''), [loading, setLoading] = useState(true), [view, setView] = useState<View>('members'), [query, setQuery] = useState(''), [sort, setSort] = useState('recent'), [page, setPage] = useState(1), [grid, setGrid] = useState(false);
+  const [options, setOptions] = useState(() => ({ approval: localStorage.getItem('dc_team_approval') !== 'false', memberInvites: localStorage.getItem('dc_team_member_invites') === 'true', activity: localStorage.getItem('dc_team_activity') !== 'false', rbac: localStorage.getItem('dc_team_rbac') !== 'false' }));
+  const load = useCallback(async () => { setLoading(true); try { const value = await webRequest<TeamState>('team_up.state', {}, { timeoutMs: 15000 }); setState(value); setError(''); setTeamId((current) => value.teams.some((team) => team.id === current) ? current : value.teams[0]?.id || ''); } finally { setLoading(false); } }, []);
+  useEffect(() => { const run = () => void load().catch((reason) => setError(reason instanceof Error ? reason.message : 'Team could not be loaded.')); run(); return webClient.onStateChange((status) => { if (status === 'ready') run(); }); }, [load]);
+  useEffect(() => { const token = new URLSearchParams(location.search).get('invite'); if (!token) return; setBusy('accept'); void webRequest('team_up.accept_workspace_invite', { token }, { timeoutMs: 15000 }).then(async () => { history.replaceState({}, '', location.pathname); setNotice('Invitation accepted. Welcome to your workspace.'); await load(); }).catch((reason) => setError(reason instanceof Error ? reason.message : 'Invitation could not be accepted.')).finally(() => setBusy('')); }, [load]);
   const team = useMemo(() => state.teams.find((item) => item.id === teamId) || state.teams[0], [state.teams, teamId]);
-
-  const invite = async () => {
-    if (!team || !email.trim()) return;
-    setBusy('invite'); setError(''); setNotice(''); setLastInviteUrl('');
-    try {
-      const result = await webRequest<InviteResult>('team_up.workspace_invite', { teamId: team.id, email, role }, { timeoutMs: 20000 });
-      setEmail(''); setLastInviteUrl(result.inviteUrl);
-      setNotice(result.emailSent ? 'Invitation emailed successfully.' : 'Invitation created. Copy the secure link below to send it.');
-      await load();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Invitation could not be created.'); }
-    finally { setBusy(''); }
-  };
-
-  const copyInvite = async (url = lastInviteUrl) => {
-    await navigator.clipboard.writeText(url);
-    setNotice('Secure invitation link copied.');
-  };
-
-  const changeRole = async (member: Member, nextRole: string) => {
-    if (!team) return;
-    setBusy(member.id); setError('');
-    try { await webRequest('team_up.member_role', { teamId: team.id, userId: member.id, role: nextRole }, { timeoutMs: 12000 }); await load(); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Role could not be changed.'); }
-    finally { setBusy(''); }
-  };
-
-  const removeMember = async (member: Member) => {
-    if (!team || !window.confirm(`Remove ${member.displayName || member.email} from ${team.name}?`)) return;
-    setBusy(member.id); setError('');
-    try { await webRequest('team_up.remove_member', { teamId: team.id, userId: member.id }, { timeoutMs: 12000 }); await load(); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Member could not be removed.'); }
-    finally { setBusy(''); }
-  };
-
-  const revoke = async (inviteItem: Invite) => {
-    if (!team) return;
-    setBusy(inviteItem.id); setError('');
-    try { await webRequest('team_up.revoke_invite', { teamId: team.id, inviteId: inviteItem.id }, { timeoutMs: 12000 }); await load(); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Invitation could not be revoked.'); }
-    finally { setBusy(''); }
-  };
-
-  if (!team && loading) return <div className="team-settings__loading" aria-label="Loading team workspace"><div /><div /><div /></div>;
-  if (!team) return <div className="team-settings__empty"><Users size={30} /><h2>Team workspace unavailable</h2><p>{error || 'Your workspace could not be loaded.'}</p><button className="btn primary" onClick={() => void load()}>Try again</button></div>;
+  const members = useMemo(() => { if (!team) return []; const needle = query.trim().toLowerCase(); const rows = team.members.filter((m) => !needle || `${m.displayName} ${m.email} ${m.role}`.toLowerCase().includes(needle)); return [...rows].sort((a,b) => sort === 'name' ? (a.displayName || a.email).localeCompare(b.displayName || b.email) : b.joinedAt - a.joinedAt); }, [team, query, sort]);
+  const pageSize = 6, pages = Math.max(1, Math.ceil(members.length / pageSize)), visible = members.slice((page - 1) * pageSize, page * pageSize);
+  const invite = async () => { if (!team || !email.trim()) return; setBusy('invite'); setError(''); setInviteUrl(''); try { const result = await webRequest<{ inviteUrl: string; emailSent: boolean }>('team_up.workspace_invite', { teamId: team.id, email, role }, { timeoutMs: 20000 }); setEmail(''); setInviteUrl(result.inviteUrl); setNotice(result.emailSent ? 'Invitation emailed successfully.' : 'Invitation created. Copy the secure link below.'); await load(); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Invitation could not be created.'); } finally { setBusy(''); } };
+  const changeRole = async (member: Member, next: string) => { if (!team) return; setBusy(member.id); try { await webRequest('team_up.member_role', { teamId: team.id, userId: member.id, role: next }); await load(); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Role could not be changed.'); } finally { setBusy(''); } };
+  const remove = async (member: Member) => { if (!team || !confirm(`Remove ${member.displayName || member.email} from ${team.name}?`)) return; setBusy(member.id); try { await webRequest('team_up.remove_member', { teamId: team.id, userId: member.id }); await load(); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Member could not be removed.'); } finally { setBusy(''); } };
+  const revoke = async (item: Invite) => { if (!team) return; setBusy(item.id); try { await webRequest('team_up.revoke_invite', { teamId: team.id, inviteId: item.id }); await load(); } finally { setBusy(''); } };
+  const toggle = (key: keyof typeof options) => { const next = !options[key]; setOptions((current) => ({ ...current, [key]: next })); localStorage.setItem({ approval:'dc_team_approval', memberInvites:'dc_team_member_invites', activity:'dc_team_activity', rbac:'dc_team_rbac' }[key], String(next)); };
+  if (!team && loading) return <div className="team-settings__loading"><div/><div/><div/></div>;
+  if (!team) return <div className="team-settings__empty"><Users/><h2>Team workspace unavailable</h2><p>{error || 'Your workspace could not be loaded.'}</p><button onClick={() => void load()}>Try again</button></div>;
+  const total = new Set(state.teams.flatMap((item) => item.members.map((member) => member.id))).size;
 
   return <section className="team-settings">
-    <header className="team-settings__hero">
-      <div><span className="team-settings__eyebrow">WORKSPACE ADMINISTRATION</span><h1>Team</h1><p>Invite people, assign access, and keep every client workspace securely isolated.</p></div>
-      <div className="team-settings__workspace"><span>Current workspace</span><select value={team.id} onChange={(event) => setTeamId(event.target.value)}>{state.teams.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
-    </header>
-
-    {error && <div className="team-settings__alert is-error">{error}</div>}
-    {notice && <div className="team-settings__alert"><Check size={16} />{notice}</div>}
-
-    <div className="team-settings__stats">
-      <article><Users /><div><strong>{team.members.length}</strong><span>Active members</span></div></article>
-      <article><MailPlus /><div><strong>{team.pendingInvites.length}</strong><span>Pending invitations</span></div></article>
-      <article><ShieldCheck /><div><strong>{ROLE_LABEL[team.currentRole]}</strong><span>Your access</span></div></article>
-    </div>
-
-    {team.canManage && <article className="team-settings__panel team-settings__invite-panel">
-      <div className="team-settings__panel-heading"><div className="team-settings__panel-icon"><MailPlus /></div><div><h2>Invite a team member</h2><p>They will join only this workspace. Invitations expire automatically after seven days.</p></div></div>
-      <div className="team-settings__invite-form"><label><span>Email address</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@company.com" /></label><label><span>Role</span><select value={role} onChange={(event) => setRole(event.target.value as Exclude<Role, 'owner'>)}>{state.roles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><button className="btn primary" disabled={busy === 'invite' || !email.trim()} onClick={() => void invite()}>{busy === 'invite' ? <RefreshCw className="is-spinning" /> : <MailPlus />}Send invitation</button></div>
-      {lastInviteUrl && <div className="team-settings__share-link"><span>Secure invite link</span><code>{lastInviteUrl}</code><button className="btn" onClick={() => void copyInvite()}><Copy size={15} />Copy</button></div>}
-    </article>}
-
-    <article className="team-settings__panel">
-      <div className="team-settings__panel-heading"><div className="team-settings__panel-icon"><Users /></div><div><h2>Members</h2><p>Control who can access this isolated workspace.</p></div></div>
-      <div className="team-settings__table"><div className="team-settings__table-head"><span>Person</span><span>Role</span><span>Joined</span><span>Actions</span></div>{team.members.map((member) => <div className="team-settings__row" key={member.id}>
-        <div className="team-settings__person"><span className="team-settings__avatar">{(member.displayName || member.email).slice(0, 2).toUpperCase()}</span><div><strong>{member.displayName || member.email}</strong><small>{member.email}</small></div></div>
-        <div>{member.role === 'owner' ? <span className="team-settings__owner"><Crown size={14} />Owner</span> : team.canManage ? <select disabled={busy === member.id} value={member.role} onChange={(event) => void changeRole(member, event.target.value)}><option value="admin">Admin</option><option value="member">Member</option><option value="viewer">Viewer</option></select> : <span>{ROLE_LABEL[member.role]}</span>}</div>
-        <time>{new Date(member.joinedAt * 1000).toLocaleDateString()}</time>
-        <div>{team.canManage && member.role !== 'owner' ? <button className="team-settings__icon-button is-danger" title="Remove member" disabled={busy === member.id} onClick={() => void removeMember(member)}><Trash2 size={16} /></button> : <span className="team-settings__protected"><ShieldCheck size={14} />Protected</span>}</div>
-      </div>)}</div>
-    </article>
-
-    {team.canManage && team.pendingInvites.length > 0 && <article className="team-settings__panel">
-      <div className="team-settings__panel-heading"><div className="team-settings__panel-icon"><MailPlus /></div><div><h2>Pending invitations</h2><p>Review access that has been offered but not yet accepted.</p></div></div>
-      <div className="team-settings__pending">{team.pendingInvites.map((item) => <div key={item.id}><div><strong>{item.email}</strong><span>{ROLE_LABEL[item.role]} · Expires {new Date(item.expiresAt * 1000).toLocaleDateString()}</span></div><button className="btn team-settings__danger" disabled={busy === item.id} onClick={() => void revoke(item)}>Revoke</button></div>)}</div>
-    </article>}
-
-    <article className="team-settings__panel">
-      <div className="team-settings__panel-heading"><div className="team-settings__panel-icon"><UserCog /></div><div><h2>Roles and permissions</h2><p>Predictable access levels make onboarding safer as your company grows.</p></div></div>
-      <div className="team-settings__roles"><div><Crown /><strong>Owner</strong><p>Full workspace control, billing ownership, administrators, and integrations.</p></div>{state.roles.map((item) => <div key={item.id}><ShieldCheck /><strong>{item.name}</strong><p>{item.description}</p></div>)}</div>
-    </article>
+    <header className="team-settings__hero"><div className="team-settings__hero-title"><span><Users/></span><div><small>AGENT SETTINGS</small><h1>Team</h1><p>Manage members, roles, and access to your Deep Canvas workspace.</p></div></div><div className="team-settings__stats"><div><Users/><strong>{total}</strong><span>Total Members</span></div><div><Layers3/><strong>{state.teams.length}</strong><span>Teams</span></div><div><ShieldCheck/><strong>{state.roles.length + 1}</strong><span>Roles</span></div><div><Check/><strong>{team.members.length}</strong><span>Active</span></div></div></header>
+    {error && <div className="team-settings__alert is-error">{error}</div>}{notice && <div className="team-settings__alert"><Check/>{notice}</div>}
+    <nav className="team-settings__tabs"><button className={view==='members'?'is-active':''} onClick={()=>setView('members')}><Users/>Members ({team.members.length})</button><button className={view==='roles'?'is-active':''} onClick={()=>setView('roles')}><ShieldCheck/>Roles &amp; Permissions</button><button className={view==='invites'?'is-active':''} onClick={()=>setView('invites')}><MailPlus/>Invitations ({team.pendingInvites.length})</button><button className={view==='teams'?'is-active':''} onClick={()=>setView('teams')}><Layers3/>Teams / Groups ({state.teams.length})</button></nav>
+    <div className="team-settings__layout"><main>
+      {view==='members' && <><div className="team-settings__tools"><label><Search/><input value={query} onChange={(e)=>{setQuery(e.target.value);setPage(1)}} placeholder="Search members…"/></label><div><button><Filter/>Filter</button><select value={sort} onChange={(e)=>setSort(e.target.value)}><option value="recent">Sort: Recent</option><option value="name">Sort: Name</option></select><button className={!grid?'is-active':''} onClick={()=>setGrid(false)}><List/></button><button className={grid?'is-active':''} onClick={()=>setGrid(true)}><Grid2X2/></button></div></div>
+      <section className={`team-settings__members ${grid?'is-grid':''}`}><div className="team-settings__member-head"><span/><span>Member</span><span>Role</span><span>Teams</span><span>Status</span><span>Last Active</span><span>Actions</span></div>{visible.map((member,index)=><article key={member.id}><input type="checkbox"/><div className="team-settings__person"><span className={`team-settings__avatar shade-${index%5}`}>{initials(member)}</span><div><strong>{member.displayName||member.email}</strong><small>{member.email}</small></div></div><div>{member.role==='owner'?<span className="team-settings__owner"><Crown/>Owner</span>:team.canManage?<select disabled={busy===member.id} value={member.role} onChange={(e)=>void changeRole(member,e.target.value)}><option value="admin">Admin</option><option value="member">Member</option><option value="viewer">Viewer</option></select>:ROLE_LABEL[member.role]}</div><div className="team-settings__tags"><span>{team.name}</span></div><span className="team-settings__active"><i/>Active</span><time>{relativeTime(member.lastActive||member.joinedAt)}</time><div className="team-settings__member-actions">{member.role!=='owner'&&team.canManage?<><button title="Edit role"><Pencil/></button><button title="Remove member" onClick={()=>void remove(member)}><Trash2/></button></>:<span><ShieldCheck/>Protected</span>}<button><MoreHorizontal/></button></div></article>)}<footer><span>Showing {(page-1)*pageSize+(visible.length?1:0)}–{Math.min(page*pageSize,members.length)} of {members.length} members</span><div><button disabled={page===1} onClick={()=>setPage(page-1)}><ChevronLeft/></button>{Array.from({length:pages},(_,i)=><button className={page===i+1?'is-active':''} onClick={()=>setPage(i+1)} key={i}>{i+1}</button>)}<button disabled={page===pages} onClick={()=>setPage(page+1)}><ChevronRight/></button></div></footer></section></>}
+      {view==='roles'&&<section className="team-settings__cards"><article><Crown/><h2>Owner</h2><p>Full workspace control, integrations, roles, and administration.</p></article>{state.roles.map((item)=><article key={item.id}><ShieldCheck/><h2>{item.name}</h2><p>{item.description}</p></article>)}</section>}
+      {view==='invites'&&<section className="team-settings__cards is-list">{team.pendingInvites.length?team.pendingInvites.map((item)=><article key={item.id}><MailPlus/><div><h2>{item.email}</h2><p>{ROLE_LABEL[item.role]} · Expires {new Date(item.expiresAt*1000).toLocaleDateString()}</p></div><button onClick={()=>void revoke(item)}>Revoke</button></article>):<div className="team-settings__empty"><MailPlus/><h2>No pending invitations</h2></div>}</section>}
+      {view==='teams'&&<section className="team-settings__cards">{state.teams.map((item)=><article key={item.id} className={item.id===team.id?'is-selected':''} onClick={()=>setTeamId(item.id)}><Layers3/><h2>{item.name}</h2><p>{item.members.length} members · {item.pendingInvites.length} pending</p></article>)}</section>}
+    </main><aside>{team.canManage&&<section className="team-settings__invite"><header><span><UserPlus/></span><div><h2>Invite Team Member</h2><p>Add a new member to your workspace.</p></div></header><label>Email Address<input type="email" value={email} onChange={(e)=>setEmail(e.target.value)} placeholder="name@company.com"/></label><label>Role<select value={role} onChange={(e)=>setRole(e.target.value as Exclude<Role,'owner'>)}>{state.roles.map((item)=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Team<select value={team.id} onChange={(e)=>setTeamId(e.target.value)}>{state.teams.map((item)=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><button className="team-settings__send" disabled={busy==='invite'||!email.trim()} onClick={()=>void invite()}>{busy==='invite'?<RefreshCw className="is-spinning"/>:<Send/>}Send Invitation</button>{inviteUrl&&<div className="team-settings__invite-link"><code>{inviteUrl}</code><button onClick={()=>void navigator.clipboard.writeText(inviteUrl)}><Copy/></button></div>}</section>}<section className="team-settings__workspace-settings"><header><Settings/><h2>Workspace Settings</h2></header>{([['approval','Require approval for new members'],['memberInvites','Allow members to invite others'],['activity','Show team activity in dashboard'],['rbac','Enable role-based access controls']] as const).map(([key,label])=><div key={key}><span>{label}</span><button className={options[key]?'is-on':''} onClick={()=>toggle(key)}><i/></button></div>)}</section></aside></div>
   </section>;
 }
