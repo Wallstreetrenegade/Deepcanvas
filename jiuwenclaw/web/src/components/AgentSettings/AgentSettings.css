@@ -338,3 +338,135 @@
 .soul-templates > div { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; padding: 14px; }.soul-templates button { display: grid; grid-template-columns: 22px minmax(0, 1fr) 18px; align-items: center; min-height: 48px; gap: 8px; border: 1px solid #d5e1ee; border-radius: 10px; padding: 0 11px; text-align: left; color: #19314e; background: #fff; font: inherit; font-size: 10.5px; font-weight: 750; cursor: pointer; }.soul-templates button > svg { width: 17px; color: #176bc9; }.soul-templates button > svg:last-child { color: #087afa; }.soul-templates button.is-active { border-color: #1685fb; color: #0758b8; background: #f3f8ff; box-shadow: 0 3px 10px rgba(20, 110, 220, .1); }
 @media (max-width: 1150px) { .soul-layout { grid-template-columns: 1fr; }.soul-side { grid-template-columns: 1fr 1fr; }.soul-templates { grid-column: 1 / 3; } }
 @media (max-width: 720px) { .soul-hero { align-items: flex-start; flex-direction: column; padding: 20px 16px; }.soul-hero__title { align-items: flex-start; }.soul-layout { padding-right: 16px; padding-left: 16px; }.soul-fields-row, .soul-side { grid-template-columns: 1fr; }.soul-templates { grid-column: auto; }.soul-capabilities > div, .soul-templates > div { grid-template-columns: 1fr; }.soul-status { align-items: flex-end; flex-direction: column; }.soul-personality > label { grid-template-columns: 90px 1fr 38px; } }
+
+/* Dark agent-settings dashboards */
+:root:not([data-theme='light']) .agent-settings:has(.soul-page),
+:root:not([data-theme='light']) .agent-settings:has(.memory-page),
+:root:not([data-theme='light']) .agent-settings:has(.activity-page) {
+  color: #eef6ff;
+  background:
+    radial-gradient(circle at 76% 8%, rgba(0, 116, 255, .14), transparent 32%),
+    linear-gradient(135deg, #07111d 0%, #030a12 58%, #071422 100%);
+}
+:root:not([data-theme='light']) .soul-page,
+:root:not([data-theme='light']) .memory-page,
+:root:not([data-theme='light']) .activity-page { color: #eef6ff; }
+:root:not([data-theme='light']) .soul-hero,
+:root:not([data-theme='light']) .memory-hero,
+:root:not([data-theme='light']) .activity-hero {
+  border: 1px solid #164d78;
+  border-radius: 16px;
+  margin: 14px 20px 0;
+  background:
+    radial-gradient(circle at 62% 140%, rgba(0, 139, 255, .76), transparent 34%),
+    linear-gradient(112deg, #0c2138 0%, #04101d 65%, #0a1a2c 100%);
+  box-shadow: 0 12px 35px rgba(0, 0, 0, .28), inset 0 0 32px rgba(18, 119, 220, .06);
+}
+:root:not([data-theme='light']) .soul-layout,
+:root:not([data-theme='light']) .memory-layout,
+:root:not([data-theme='light']) .activity-layout { color: #eef6ff; }
+:root:not([data-theme='light']) .soul-identity,
+:root:not([data-theme='light']) .soul-card,
+:root:not([data-theme='light']) .memory-table,
+:root:not([data-theme='light']) .memory-toggle,
+:root:not([data-theme='light']) .memory-insights,
+:root:not([data-theme='light']) .memory-transfer,
+:root:not([data-theme='light']) .activity-table,
+:root:not([data-theme='light']) .activity-details {
+  border-color: #263b50;
+  color: #eef6ff;
+  background: linear-gradient(145deg, rgba(15, 30, 45, .98), rgba(7, 18, 29, .98));
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .24);
+}
+:root:not([data-theme='light']) .soul-identity > header,
+:root:not([data-theme='light']) .soul-card > header,
+:root:not([data-theme='light']) .memory-table__head,
+:root:not([data-theme='light']) .activity-table__head,
+:root:not([data-theme='light']) .activity-details > header {
+  color: #eef6ff;
+  background: linear-gradient(180deg, #132438, #0c1a29);
+  border-color: #263b50;
+}
+:root:not([data-theme='light']) .soul-identity h2,
+:root:not([data-theme='light']) .soul-card h2,
+:root:not([data-theme='light']) .memory-page h2,
+:root:not([data-theme='light']) .activity-page h2,
+:root:not([data-theme='light']) .memory-row__copy strong,
+:root:not([data-theme='light']) .activity-name strong { color: #f4f8ff; }
+:root:not([data-theme='light']) .soul-identity header p,
+:root:not([data-theme='light']) .soul-card header p,
+:root:not([data-theme='light']) .soul-text__copy small,
+:root:not([data-theme='light']) .memory-row__copy p,
+:root:not([data-theme='light']) .memory-row__copy small,
+:root:not([data-theme='light']) .activity-name small,
+:root:not([data-theme='light']) .activity-details small { color: #9fb0c4; }
+:root:not([data-theme='light']) .soul-fields-row label > span,
+:root:not([data-theme='light']) .soul-fields-row select,
+:root:not([data-theme='light']) .soul-text textarea,
+:root:not([data-theme='light']) .soul-templates button,
+:root:not([data-theme='light']) .memory-toolbar input,
+:root:not([data-theme='light']) .memory-toolbar select,
+:root:not([data-theme='light']) .memory-toggle select,
+:root:not([data-theme='light']) .activity-filters input,
+:root:not([data-theme='light']) .activity-filters select {
+  border-color: #3a526b;
+  color: #eef6ff;
+  background: #0b1826;
+}
+:root:not([data-theme='light']) .soul-fields-row input,
+:root:not([data-theme='light']) .memory-toolbar input,
+:root:not([data-theme='light']) .activity-filters input { color: #eef6ff; }
+:root:not([data-theme='light']) .soul-fields-row select option,
+:root:not([data-theme='light']) .memory-toolbar select option,
+:root:not([data-theme='light']) .memory-toggle select option,
+:root:not([data-theme='light']) .activity-filters select option { color: #eef6ff; background: #0b1826; }
+:root:not([data-theme='light']) .soul-text { border-color: #263b50; }
+:root:not([data-theme='light']) .soul-capabilities label { color: #dbe8f6; }
+:root:not([data-theme='light']) .soul-templates button.is-active {
+  border-color: #00a2ff;
+  color: #fff;
+  background: linear-gradient(135deg, rgba(0, 128, 255, .28), rgba(21, 41, 65, .95));
+  box-shadow: 0 0 18px rgba(0, 136, 255, .18);
+}
+:root:not([data-theme='light']) .memory-toolbar button,
+:root:not([data-theme='light']) .activity-tabs button,
+:root:not([data-theme='light']) .activity-filters button {
+  border-color: #31485f;
+  color: #dbe8f6;
+  background: #0c1a29;
+}
+:root:not([data-theme='light']) .memory-toolbar button.is-active,
+:root:not([data-theme='light']) .activity-tabs button.is-active {
+  border-color: #0099ff;
+  color: #fff;
+  background: linear-gradient(180deg, #1298ff, #0067ec);
+  box-shadow: 0 0 18px rgba(0, 132, 255, .3);
+}
+:root:not([data-theme='light']) .memory-row,
+:root:not([data-theme='light']) .activity-table > article { border-color: #263b50; }
+:root:not([data-theme='light']) .memory-row:hover,
+:root:not([data-theme='light']) .activity-table > article:hover,
+:root:not([data-theme='light']) .activity-table > article.is-selected { background: rgba(0, 123, 255, .1); }
+:root:not([data-theme='light']) .memory-actions button,
+:root:not([data-theme='light']) .activity-table button,
+:root:not([data-theme='light']) .activity-details button {
+  border-color: #344c64;
+  color: #dbe8f6;
+  background: #0c1a29;
+}
+:root:not([data-theme='light']) .memory-insights li,
+:root:not([data-theme='light']) .activity-details dl > div,
+:root:not([data-theme='light']) .activity-timeline li { border-color: #253a4e; }
+:root:not([data-theme='light']) .memory-modal { background: rgba(0, 5, 12, .78); }
+:root:not([data-theme='light']) .memory-modal form {
+  border-color: #31516f;
+  color: #eef6ff;
+  background: #0b1826;
+}
+:root:not([data-theme='light']) .memory-modal input,
+:root:not([data-theme='light']) .memory-modal textarea,
+:root:not([data-theme='light']) .memory-modal select {
+  border-color: #3a526b;
+  color: #eef6ff;
+  background: #07121e;
+}

@@ -4,3 +4,75 @@
 .team-settings__invite,.team-settings__workspace-settings,.team-settings__cards>article,.team-settings__cards>.team-settings__empty{border:1px solid #d5e2ef;border-radius:14px;background:#fff;box-shadow:0 7px 22px rgba(31,69,109,.07)}.team-settings__invite{display:grid;gap:11px;padding:15px}.team-settings__invite header{display:flex;align-items:center;gap:10px}.team-settings__invite header>span{display:grid;width:39px;height:39px;place-items:center;border-radius:10px;color:#0879f8;background:#e9f2ff}.team-settings__invite header svg{width:21px}.team-settings__invite h2,.team-settings__workspace-settings h2{margin:0;font-size:15px}.team-settings__invite p{margin:2px 0 0;color:#566b84;font-size:11px}.team-settings__invite label{display:grid;gap:5px;font-size:11px;font-weight:750}.team-settings__invite input,.team-settings__invite select{height:35px;border:1px solid #ccd9e7;border-radius:8px;padding:0 9px;background:#fff;font:inherit;font-size:11px}.team-settings__send{display:flex;align-items:center;justify-content:center;height:40px;gap:7px;border:0;border-radius:9px;color:#fff;background:linear-gradient(180deg,#168cff,#0064eb);font:inherit;font-size:12px;font-weight:750}.team-settings__send svg{width:17px}.team-settings__send:disabled{opacity:.55}.team-settings__invite-link{display:flex;gap:6px}.team-settings__invite-link code{overflow:hidden;flex:1;padding:7px;border-radius:7px;background:#eef4fb;font-size:9px;text-overflow:ellipsis;white-space:nowrap}.team-settings__invite-link button{border:1px solid #d4dfeb;border-radius:7px;background:#fff}.team-settings__invite-link svg{width:14px}.team-settings__workspace-settings{overflow:hidden;padding:12px 15px}.team-settings__workspace-settings header{display:flex;align-items:center;gap:9px;padding-bottom:8px}.team-settings__workspace-settings header svg{width:21px;color:#0879f8}.team-settings__workspace-settings>div{display:flex;align-items:center;justify-content:space-between;min-height:34px;border-top:1px solid #e0e8f1;font-size:11px}.team-settings__workspace-settings button{width:42px;height:24px;border:0;border-radius:20px;padding:3px;background:#c5d0dc}.team-settings__workspace-settings button i{display:block;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .18s}.team-settings__workspace-settings button.is-on{background:#087afa}.team-settings__workspace-settings button.is-on i{transform:translateX(18px)}
 .team-settings__cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.team-settings__cards>article{padding:17px;cursor:pointer}.team-settings__cards>article.is-selected{border-color:#0879f8;box-shadow:0 0 0 2px rgba(8,121,248,.1)}.team-settings__cards>article>svg{color:#0879f8}.team-settings__cards h2{margin:10px 0 4px;font-size:15px}.team-settings__cards p{margin:0;color:#566b84;font-size:11px;line-height:1.45}.team-settings__cards.is-list{grid-template-columns:1fr}.team-settings__cards.is-list article{display:flex;align-items:center;gap:12px}.team-settings__cards.is-list article div{flex:1}.team-settings__cards.is-list h2{margin:0}.team-settings__cards.is-list button{border:1px solid #efb0b0;border-radius:8px;padding:7px 11px;color:#b42318;background:#fff}.team-settings__empty{display:grid;min-height:240px;place-content:center;justify-items:center;padding:25px;text-align:center}.team-settings__empty>svg{width:35px;height:35px;color:#0879f8}.team-settings__loading{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:36px}.team-settings__loading div{height:90px;border-radius:14px;background:linear-gradient(90deg,#eef3f9,#fff,#eef3f9);background-size:200% 100%;animation:team-shimmer 1.3s ease infinite}.is-spinning{animation:team-spin 1s linear infinite}@keyframes team-shimmer{to{background-position:-200% 0}}@keyframes team-spin{to{transform:rotate(360deg)}}
 @media(max-width:1300px){.team-settings__hero{align-items:flex-start;flex-direction:column}.team-settings__stats{width:100%}.team-settings__layout{grid-template-columns:1fr}.team-settings__layout>aside{grid-template-columns:1fr 1fr}}@media(max-width:900px){.team-settings__stats{grid-template-columns:repeat(2,1fr)}.team-settings__tools{align-items:stretch;flex-direction:column}.team-settings__tools>label{width:100%}.team-settings__members{overflow-x:auto}.team-settings__member-head,.team-settings__members>article,.team-settings__members>footer{min-width:900px}.team-settings__layout>aside{grid-template-columns:1fr}.team-settings__cards{grid-template-columns:1fr 1fr}}@media(max-width:600px){.team-settings__stats,.team-settings__cards{grid-template-columns:1fr}.team-settings__layout,.team-settings__tabs{padding-left:14px;padding-right:14px}}
+
+/* Dark team administration dashboard */
+:root:not([data-theme='light']) .team-settings {
+  color: #eef6ff;
+  background:
+    radial-gradient(circle at 18% 78%, rgba(0, 102, 255, .17), transparent 27%),
+    linear-gradient(135deg, #07111d 0%, #030a12 58%, #071422 100%);
+}
+:root:not([data-theme='light']) .team-settings__hero {
+  margin: 14px 16px 0;
+  border: 1px solid #164d78;
+  border-radius: 16px;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, .28);
+}
+:root:not([data-theme='light']) .team-settings__tabs button,
+:root:not([data-theme='light']) .team-settings__tools button,
+:root:not([data-theme='light']) .team-settings__tools select {
+  border-color: #30475e;
+  color: #dbe8f6;
+  background: #0c1a29;
+}
+:root:not([data-theme='light']) .team-settings__tabs button.is-active,
+:root:not([data-theme='light']) .team-settings__tools button.is-active {
+  border-color: #0099ff;
+  color: #fff;
+  background: linear-gradient(180deg, #1298ff, #0067ec);
+  box-shadow: 0 0 18px rgba(0, 132, 255, .3);
+}
+:root:not([data-theme='light']) .team-settings__tools > label,
+:root:not([data-theme='light']) .team-settings__members,
+:root:not([data-theme='light']) .team-settings__invite,
+:root:not([data-theme='light']) .team-settings__workspace-settings,
+:root:not([data-theme='light']) .team-settings__cards > article,
+:root:not([data-theme='light']) .team-settings__cards > .team-settings__empty {
+  border-color: #263b50;
+  color: #eef6ff;
+  background: linear-gradient(145deg, rgba(15, 30, 45, .98), rgba(7, 18, 29, .98));
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .24);
+}
+:root:not([data-theme='light']) .team-settings__member-head {
+  border-color: #263b50;
+  color: #aebfd2;
+  background: linear-gradient(180deg, #132438, #0c1a29);
+}
+:root:not([data-theme='light']) .team-settings__members > article,
+:root:not([data-theme='light']) .team-settings__members > footer,
+:root:not([data-theme='light']) .team-settings__workspace-settings > div { border-color: #263b50; }
+:root:not([data-theme='light']) .team-settings__person small,
+:root:not([data-theme='light']) .team-settings__invite p,
+:root:not([data-theme='light']) .team-settings__cards p,
+:root:not([data-theme='light']) .team-settings__members time,
+:root:not([data-theme='light']) .team-settings__members > footer { color: #9fb0c4; }
+:root:not([data-theme='light']) .team-settings__members select,
+:root:not([data-theme='light']) .team-settings__invite input,
+:root:not([data-theme='light']) .team-settings__invite select {
+  border-color: #3a526b;
+  color: #eef6ff;
+  background: #0b1826;
+}
+:root:not([data-theme='light']) .team-settings__member-actions button,
+:root:not([data-theme='light']) .team-settings__members > footer button,
+:root:not([data-theme='light']) .team-settings__invite-link button {
+  border-color: #344c64;
+  color: #dbe8f6;
+  background: #0c1a29;
+}
+:root:not([data-theme='light']) .team-settings__invite-link code,
+:root:not([data-theme='light']) .team-settings__tags span { color: #b9dcff; background: #142b43; }
+:root:not([data-theme='light']) .team-settings__cards > article.is-selected {
+  border-color: #0099ff;
+  box-shadow: 0 0 18px rgba(0, 132, 255, .22);
+}
