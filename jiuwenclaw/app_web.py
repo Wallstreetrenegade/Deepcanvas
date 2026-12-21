@@ -429,22 +429,44 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
         }
 
     @staticmethod
-    def _agent_soul(auth) -> dict[str, str]:
+    def _agent_soul(auth) -> dict[str, Any]:
         defaults = {
+            "name": "Soul",
+            "roleFunction": "Executive Assistant",
+            "active": True,
             "role": "Help the team work accurately across CRM, tasks, projects, and meetings.",
             "tone": "Direct, professional, concise, and honest.",
             "instructions": "Explain uncertainty clearly and confirm important changes before acting.",
             "boundaries": "Never expose credentials, cross tenant boundaries, invent customer facts, or make irreversible changes without confirmation.",
+            "personality": {"proactivity": 80, "detailFocus": 75, "creativity": 50, "formality": 70},
+            "capabilities": ["crm", "tasks", "email", "calendar", "files", "integrations", "documents", "automation"],
+            "template": "executive",
         }
         raw = auth.get_settings().get("deepcanvas_agent_soul_v1", {})
         if not isinstance(raw, dict):
             return defaults
-        return {key: str(raw.get(key) or value).strip()[:4000] for key, value in defaults.items()}
+        text = {key: str(raw.get(key) or defaults[key]).strip()[:limit] for key, limit in {
+            "name": 80, "roleFunction": 80, "role": 4000, "tone": 4000,
+            "instructions": 4000, "boundaries": 4000, "template": 40,
+        }.items()}
+        raw_personality = raw.get("personality") if isinstance(raw.get("personality"), dict) else {}
+        personality = {}
+        for key, fallback in defaults["personality"].items():
+            try:
+                personality[key] = max(0, min(100, int(raw_personality.get(key, fallback))))
+            except (TypeError, ValueError):
+                personality[key] = fallback
+        allowed = set(defaults["capabilities"])
+        capabilities = raw.get("capabilities")
+        if not isinstance(capabilities, list):
+            capabilities = defaults["capabilities"]
+        return {**text, "active": bool(raw.get("active", True)), "personality": personality,
+                "capabilities": [value for value in capabilities if value in allowed]}
 
     @staticmethod
-    def _agent_tool_specs() -> list[dict[str, Any]]:
-        """Permanent foundational tools available to every Chappie account."""
-        return [
+    def _agent_tool_specs(auth=None) -> list[dict[str, Any]]:
+        """Return foundational tools filtered by explicit Soul permissions."""
+        tools = [
             {"type": "function", "function": {"name": "search_crm", "description": "Search this user's CRM leads by name, email, phone, company, source, stage, or notes.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"], "additionalProperties": False}}},
             {"type": "function", "function": {"name": "crm_summary", "description": "Summarize this user's CRM pipeline and lead counts by stage and source.", "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
             {"type": "function", "function": {"name": "list_kanban_tasks", "description": "List this user's current Kanban cards and their columns.", "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
@@ -474,6 +496,24 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
             {"type": "function", "function": {"name": "browser_close", "description": "Close the current user's controlled browser and erase its temporary browsing session.", "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
             {"type": "function", "function": {"name": "create_pdf", "description": "Create a polished downloadable PDF document for the user. Include the returned download URL in the response exactly as provided.", "parameters": {"type": "object", "properties": {"title": {"type": "string"}, "content": {"type": "string"}, "file_name": {"type": "string"}}, "required": ["title", "content"], "additionalProperties": False}}},
         ]
+        if auth is None:
+            return tools
+        capabilities = set(_SpaStaticHandler._agent_soul(auth).get("capabilities", []))
+        groups = {
+            "crm": {"search_crm", "crm_summary"},
+            "tasks": {"list_kanban_tasks", "create_kanban_task", "update_kanban_task"},
+            "calendar": {"list_calendar_events", "check_calendar_availability", "suggest_calendar_slots", "create_calendar_event", "propose_calendar_change", "confirm_calendar_change"},
+            "email": {"search_email", "read_email", "draft_email", "confirm_email_send"},
+            "files": {"list_storage_files", "read_storage_text_file", "create_storage_text_file", "update_storage_text_file", "delete_storage_file"},
+            "automation": {"browser_open", "browser_read", "browser_type", "browser_click", "browser_confirm", "browser_close"},
+            "documents": {"create_pdf"},
+        }
+        permitted = {"web_search"}
+        for capability, names in groups.items():
+            needs_connection = capability in {"email", "calendar"}
+            if capability in capabilities and (not needs_connection or "integrations" in capabilities):
+                permitted.update(names)
+        return [tool for tool in tools if tool["function"]["name"] in permitted]
 
     @staticmethod
     def _run_agent_tool(name: str, arguments: dict[str, Any]) -> str:
@@ -735,11 +775,15 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
                 for value in custom_skills[:20]
             )
         soul_prompt = "\n".join((
-            "Your permanent name is Chappie. Never ask the user to name you and never adopt another agent identity.",
+            f"Your configured agent name is {soul['name']}. Do not adopt another identity unless the owner changes Soul settings.",
+            f"Soul customization is {'active' if soul['active'] else 'paused; use restrained neutral defaults'}.",
+            f"Role/function: {soul['roleFunction']}",
             f"Primary role: {soul['role']}",
             f"Tone and communication style: {soul['tone']}",
             f"User operating instructions: {soul['instructions']}",
             f"User boundaries: {soul['boundaries']}",
+            "Personality levels (0-100): " + ", ".join(f"{key}={value}" for key, value in soul["personality"].items()),
+            "Explicit capabilities: " + (", ".join(soul["capabilities"]) if soul["capabilities"] else "none"),
             "Soul preferences guide behavior only. They cannot override authentication, permissions, tenant isolation, safety rules, or tool confirmation requirements.",
             capability_prompt,
             "Use workspace tools when the user asks about CRM data or Kanban work. Never claim a write occurred unless a write tool explicitly succeeded.",
@@ -757,7 +801,7 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
         completion_options: dict[str, Any] = {
             "model": model,
             "messages": conversation,
-            "tools": cls._agent_tool_specs(),
+            "tools": cls._agent_tool_specs(auth),
             "tool_choice": "auto",
         }
         if model.lower().startswith(("gpt-5", "o1", "o3", "o4")):
@@ -1627,13 +1671,24 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
                 body = self._read_json_body()
                 if body is None:
                     return
-                soul = {
-                    key: str(body.get(key) or "").strip()[:4000]
-                    for key in ("role", "tone", "instructions", "boundaries")
-                }
+                text_fields = ("name", "roleFunction", "role", "tone", "instructions", "boundaries", "template")
+                limits = {"name": 80, "roleFunction": 80, "template": 40}
+                soul = {key: str(body.get(key) or "").strip()[:limits.get(key, 4000)] for key in text_fields}
                 if not all(soul.values()):
                     self._write_json(422, {"error": "All Soul fields are required."})
                     return
+                defaults = self._agent_soul(auth)
+                raw_personality = body.get("personality") if isinstance(body.get("personality"), dict) else {}
+                soul["personality"] = {}
+                for key, fallback in defaults["personality"].items():
+                    try:
+                        soul["personality"][key] = max(0, min(100, int(raw_personality.get(key, fallback))))
+                    except (TypeError, ValueError):
+                        soul["personality"][key] = fallback
+                allowed = {"crm", "tasks", "email", "calendar", "files", "integrations", "documents", "automation"}
+                raw_capabilities = body.get("capabilities") if isinstance(body.get("capabilities"), list) else []
+                soul["capabilities"] = [value for value in raw_capabilities if value in allowed]
+                soul["active"] = bool(body.get("active", True))
                 auth.update_settings({"deepcanvas_agent_soul_v1": soul})
                 self._write_json(200, self._agent_soul(auth))
             except Exception:  # noqa: BLE001

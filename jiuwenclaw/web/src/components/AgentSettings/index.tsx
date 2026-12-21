@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
-  Bot,
   Brain,
   CalendarDays,
   Check,
@@ -20,6 +19,7 @@ import { TeamSettings } from "../TeamSettings";
 import { ConnectionsPanel } from "./ConnectionsPanel";
 import { SkillsLibrary } from "./SkillsLibrary";
 import { ModelsApiPanel } from "./ModelsApiPanel";
+import { SoulPanel, type SoulSettings } from "./SoulPanel";
 import "./AgentSettings.css";
 
 export type AgentSettingsSection =
@@ -28,12 +28,7 @@ export type AgentSettingsSection =
 type AgentPreferences = {
   enabledSkills: string[];
   customSkills: CustomSkill[];
-  soul: {
-    role: string;
-    tone: string;
-    instructions: string;
-    boundaries: string;
-  };
+  soul: SoulSettings;
 };
 type CustomSkill = {
   id: string;
@@ -47,12 +42,18 @@ const DEFAULT_PREFERENCES: AgentPreferences = {
   enabledSkills: ["crm-assistant", "task-planner"],
   customSkills: [],
   soul: {
+    name: "Soul",
+    roleFunction: "Executive Assistant",
+    active: true,
     role: "Help the team work accurately across CRM, tasks, projects, and meetings.",
     tone: "Direct, professional, concise, and honest.",
     instructions:
       "Confirm important changes before taking action. Explain uncertainty clearly. Keep company and tenant data separate.",
     boundaries:
       "Never expose credentials, cross tenant boundaries, invent customer facts, or make irreversible changes without confirmation.",
+    personality: { proactivity: 80, detailFocus: 75, creativity: 50, formality: 70 },
+    capabilities: ["crm", "tasks", "email", "calendar", "files", "integrations", "documents", "automation"],
+    template: "executive",
   },
 };
 
@@ -234,7 +235,12 @@ function normalizePreferences(value: unknown): AgentPreferences {
           ),
         )
       : [],
-    soul: { ...DEFAULT_PREFERENCES.soul, ...soul },
+    soul: {
+      ...DEFAULT_PREFERENCES.soul,
+      ...soul,
+      personality: { ...DEFAULT_PREFERENCES.soul.personality, ...(soul.personality || {}) },
+      capabilities: Array.isArray(soul.capabilities) ? soul.capabilities : DEFAULT_PREFERENCES.soul.capabilities,
+    },
   };
 }
 
@@ -770,15 +776,6 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
           <h1>{heading[0]}</h1>
           <p>{heading[1]}</p>
         </div>
-        {section === "soul" && (
-          <button
-            className="btn primary agent-settings__save"
-            onClick={savePreferences}
-            disabled={loading || saving}
-          >
-            <Save size={16} /> {saving ? "Saving…" : "Save changes"}
-          </button>
-        )}
       </header>
 
       {error && (
@@ -1099,71 +1096,13 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
       )}
 
       {section === "soul" && (
-        <div className="agent-settings__form">
-          <div className="agent-settings__info">
-            <Bot size={20} />
-            <div>
-              <strong>Chappie’s behavior</strong>
-              <p>
-                Chappie is the permanent agent identity. Soul guides
-                communication and judgment; server permissions and tenant
-                boundaries cannot be overridden here.
-              </p>
-            </div>
-          </div>
-          <label>
-            <span>Primary role</span>
-            <textarea
-              rows={3}
-              value={preferences.soul.role}
-              onChange={(event) =>
-                setPreferences((current) => ({
-                  ...current,
-                  soul: { ...current.soul, role: event.target.value },
-                }))
-              }
-            />
-          </label>
-          <label>
-            <span>Tone and communication style</span>
-            <textarea
-              rows={3}
-              value={preferences.soul.tone}
-              onChange={(event) =>
-                setPreferences((current) => ({
-                  ...current,
-                  soul: { ...current.soul, tone: event.target.value },
-                }))
-              }
-            />
-          </label>
-          <label>
-            <span>Operating instructions</span>
-            <textarea
-              rows={5}
-              value={preferences.soul.instructions}
-              onChange={(event) =>
-                setPreferences((current) => ({
-                  ...current,
-                  soul: { ...current.soul, instructions: event.target.value },
-                }))
-              }
-            />
-          </label>
-          <label>
-            <span>Non-negotiable boundaries</span>
-            <textarea
-              rows={4}
-              value={preferences.soul.boundaries}
-              onChange={(event) =>
-                setPreferences((current) => ({
-                  ...current,
-                  soul: { ...current.soul, boundaries: event.target.value },
-                }))
-              }
-            />
-          </label>
-        </div>
+        <SoulPanel
+          value={preferences.soul}
+          loading={loading}
+          saving={saving}
+          onChange={(soul) => setPreferences((current) => ({ ...current, soul }))}
+          onSave={savePreferences}
+        />
       )}
 
       {section === "activity" && (
