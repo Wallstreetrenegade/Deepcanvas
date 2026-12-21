@@ -1482,6 +1482,33 @@ class _SpaStaticHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
+        if parsed.path == "/api/v1/agent/memory":
+            authenticated = self._authenticate_api_user()
+            if not authenticated:
+                return
+            auth, context = authenticated
+            try:
+                from jiuwenclaw import agent_memory
+
+                user = auth.require_current_user()
+                body = self._read_json_body()
+                if body is None:
+                    return
+                memory = agent_memory.save_manual(
+                    user["id"],
+                    str(body.get("kind") or "project"),
+                    str(body.get("content") or ""),
+                    int(body.get("confidence") or 100),
+                )
+                self._write_json(201, {"memory": memory})
+            except ValueError as exc:
+                self._write_json(422, {"error": str(exc)})
+            except Exception:  # noqa: BLE001
+                self.logger.exception("Manual memory save failed")
+                self._write_json(500, {"error": "Memory could not be saved."})
+            finally:
+                auth.reset_current_user(context)
+            return
         if parsed.path == "/api/v1/features/crm/power-dialer":
             authenticated = self._authenticate_api_user()
             if not authenticated:

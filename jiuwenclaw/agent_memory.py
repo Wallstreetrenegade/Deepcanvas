@@ -190,6 +190,37 @@ def list_memories(user_id: str, limit: int = 200) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def save_manual(user_id: str, kind: str, content: str, confidence: int = 100) -> dict[str, Any]:
+    """Create or refresh a user-authored durable memory."""
+    ensure_schema()
+    clean_content = _safe_memory(content)
+    clean_kind = str(kind or "project").strip().lower()
+    if not clean_content:
+        raise ValueError("Memory content is required and cannot contain sensitive credentials.")
+    if clean_kind not in _KINDS:
+        raise ValueError("Unsupported memory type.")
+    clean_confidence = max(0, min(int(confidence), 100))
+    digest = hashlib.sha256(f"{clean_kind}:{clean_content.lower()}".encode()).hexdigest()
+    now = _now()
+    memory_id = f"mem_{uuid.uuid4().hex}"
+    with auth._connection() as con:  # noqa: SLF001
+        con.execute(
+            """INSERT INTO deepcanvas_memory_items
+               (id,user_id,kind,content,content_hash,source_session_id,confidence,active,created_at,updated_at,last_used_at)
+               VALUES(?,?,?,?,?,NULL,?,1,?,?,?)
+               ON CONFLICT(user_id,content_hash) DO UPDATE SET
+                 confidence=excluded.confidence,active=1,updated_at=excluded.updated_at""",
+            (memory_id, user_id, clean_kind, clean_content, digest, clean_confidence, now, now, now),
+        )
+        row = con.execute(
+            """SELECT id,kind,content,confidence,created_at,updated_at
+               FROM deepcanvas_memory_items WHERE user_id=? AND content_hash=?""",
+            (user_id, digest),
+        ).fetchone()
+        con.commit()
+    return dict(row)
+
+
 def forget(user_id: str, memory_id: str) -> bool:
     ensure_schema()
     with auth._connection() as con:  # noqa: SLF001

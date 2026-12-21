@@ -20,6 +20,7 @@ import { ConnectionsPanel } from "./ConnectionsPanel";
 import { SkillsLibrary } from "./SkillsLibrary";
 import { ModelsApiPanel } from "./ModelsApiPanel";
 import { SoulPanel, type SoulSettings } from "./SoulPanel";
+import { MemoryPanel, type MemoryRecord } from "./MemoryPanel";
 import "./AgentSettings.css";
 
 export type AgentSettingsSection =
@@ -169,15 +170,6 @@ type AgentActivity = {
   durationMs: number;
   createdAt: number;
 };
-type AgentMemory = {
-  id: string;
-  kind: string;
-  content: string;
-  confidence: number;
-  created_at: number;
-  updated_at: number;
-};
-
 function authToken(): string {
   try {
     return (
@@ -266,7 +258,7 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
   const [connectingGoogle, setConnectingGoogle] = useState(false);
   const [disconnectingGoogle, setDisconnectingGoogle] = useState("");
   const [activity, setActivity] = useState<AgentActivity[]>([]);
-  const [memories, setMemories] = useState<AgentMemory[]>([]);
+  const [memories, setMemories] = useState<MemoryRecord[]>([]);
 
   useEffect(() => {
     if (section !== "skills") {
@@ -328,7 +320,7 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
     if (section !== "memory") return;
     let active = true;
     setLoading(true);
-    void agentApi<{ memories: AgentMemory[] }>("/memory")
+    void agentApi<{ memories: MemoryRecord[] }>("/memory")
       .then(
         (value) =>
           active &&
@@ -1156,6 +1148,24 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
       )}
 
       {section === "memory" && (
+        <MemoryPanel
+          memories={memories}
+          loading={loading}
+          onForget={async (id) => {
+            await agentApi(`/memory/${encodeURIComponent(id)}`, { method: "DELETE" });
+            setMemories((current) => current.filter((memory) => memory.id !== id));
+          }}
+          onAdd={async (kind, content, confidence) => {
+            const result = await agentApi<{ memory: MemoryRecord }>("/memory", {
+              method: "POST",
+              body: JSON.stringify({ kind, content, confidence }),
+            });
+            setMemories((current) => [result.memory, ...current.filter((item) => item.id !== result.memory.id)]);
+          }}
+        />
+      )}
+
+      {false && (
         <div className="agent-settings__activity">
           <div className="agent-settings__info">
             <Brain size={20} />
