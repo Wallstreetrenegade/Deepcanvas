@@ -1388,7 +1388,7 @@ function AppContent({ authSession, onSignOut }: { authSession: AuthSession; onSi
 
         <div className="topbar-actions">
           <NotificationCenter />
-          <Dialer disabled={!isConnected} />
+          <Dialer disabled={false} />
           {/* 连接状态 */}
           {/* 主题切换 */}
           <div className="user-menu" title={authSession.user.email}>

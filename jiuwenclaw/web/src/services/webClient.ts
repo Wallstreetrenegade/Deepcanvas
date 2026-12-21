@@ -89,6 +89,7 @@ class WebClient {
   private reconnectAttempts = 0;
   private manualClose = false;
   private connectPromise: Promise<void> | null = null;
+  private connectionGeneration = 0;
   private lastConnectOptions: WebConnectOptions = {};
   private requestSeq = 0;
 
@@ -141,12 +142,21 @@ class WebClient {
     this.updateState(this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting');
 
     const url = this.buildWsUrl(options);
+    const generation = ++this.connectionGeneration;
 
     this.connectPromise = new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(url);
       this.ws = ws;
 
+      const isCurrentConnection = () =>
+        this.ws === ws && this.connectionGeneration === generation;
+
       ws.onopen = () => {
+        if (!isCurrentConnection()) {
+          ws.close(1000, 'Superseded connection');
+          resolve();
+          return;
+        }
         logDevWsTraffic({
           direction: 'lifecycle',
           data: { event: 'open', url },
@@ -158,10 +168,16 @@ class WebClient {
       };
 
       ws.onmessage = (event) => {
+        if (!isCurrentConnection()) {
+          return;
+        }
         this.handleIncoming(event.data);
       };
 
       ws.onerror = () => {
+        if (!isCurrentConnection()) {
+          return;
+        }
         logDevWsTraffic({
           direction: 'lifecycle',
           data: { event: 'error' },
@@ -179,6 +195,10 @@ class WebClient {
       };
 
       ws.onclose = (closeEvent) => {
+        if (!isCurrentConnection()) {
+          resolve();
+          return;
+        }
         logDevWsTraffic({
           direction: 'lifecycle',
           data: {
@@ -211,6 +231,7 @@ class WebClient {
 
   disconnect(reason = 'User disconnect'): Promise<void> {
     this.manualClose = true;
+    this.connectionGeneration += 1;
     this.clearReconnectTimer();
     this.rejectAllPending(
       this.createWebError(i18n.t('network.connectionClosed'), 'WS_CLOSED', undefined, false)
@@ -440,6 +461,13 @@ class WebClient {
   }
 
   private scheduleReconnect(): void {
+    if (
+      this.manualClose ||
+      this.ws?.readyState === WebSocket.OPEN ||
+      this.ws?.readyState === WebSocket.CONNECTING
+    ) {
+      return;
+    }
     this.clearReconnectTimer();
     this.reconnectAttempts += 1;
     this.updateState('reconnecting');
@@ -451,6 +479,14 @@ class WebClient {
         : 2000; // 每 2 秒持续尝试
 
     this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (
+        this.manualClose ||
+        this.ws?.readyState === WebSocket.OPEN ||
+        this.ws?.readyState === WebSocket.CONNECTING
+      ) {
+        return;
+      }
       void this.connect(this.lastConnectOptions);
     }, delay);
   }
