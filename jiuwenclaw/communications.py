@@ -482,6 +482,17 @@ def complete_ringcentral_authorization(query: dict[str, list[str]]) -> tuple[boo
     now = _now()
     with auth._connection() as con:  # noqa: SLF001
         _ensure_schema(con)
+        owner_id = _ringcentral_owner_id(con, row["user_id"])
+        extension_id = str(profile.get("id") or "")
+        duplicate = con.execute(
+            "SELECT user_id FROM ringcentral_connections WHERE extension_id = ? AND user_id != ? LIMIT 1",
+            (extension_id, owner_id),
+        ).fetchone()
+        if duplicate:
+            return False, (
+                "This RingCentral extension is already connected to another Deep Canvas user. "
+                "Sign in to RingCentral with this user's own extension, then reconnect."
+            )
         con.execute(
             """INSERT INTO ringcentral_connections
                (user_id, access_token, refresh_token, expires_at, account_id, extension_id, extension_name,
@@ -490,8 +501,8 @@ def complete_ringcentral_authorization(query: dict[str, list[str]]) -> tuple[boo
                refresh_token=excluded.refresh_token, expires_at=excluded.expires_at, account_id=excluded.account_id,
                extension_id=excluded.extension_id, extension_name=excluded.extension_name,
                phone_number=excluded.phone_number, updated_at=excluded.updated_at""",
-            (_ringcentral_owner_id(con, row["user_id"]), _encrypt_token(access), _encrypt_token(refresh), now + int(tokens.get("expires_in") or 3600),
-             str(profile.get("account", {}).get("id") or ""), str(profile.get("id") or ""),
+            (owner_id, _encrypt_token(access), _encrypt_token(refresh), now + int(tokens.get("expires_in") or 3600),
+             str(profile.get("account", {}).get("id") or ""), extension_id,
              str(profile.get("name") or profile.get("contact", {}).get("email") or "RingCentral")[:160],
              phone[:40], now, now),
         )
@@ -543,11 +554,25 @@ def _ringcentral_access(con, user_id: str, phone_number: str = "") -> tuple[str,
         ) from exc
     if int(row["expires_at"]) > _now() + 90:
         return access_token, row
-    tokens = _ringcentral_request(
-        f"{config['server']}/restapi/oauth/token",
-        data={"grant_type": "refresh_token", "refresh_token": refresh_token},
-        basic=(config["client_id"], config["client_secret"]),
-    )
+    try:
+        tokens = _ringcentral_request(
+            f"{config['server']}/restapi/oauth/token",
+            data={"grant_type": "refresh_token", "refresh_token": refresh_token},
+            basic=(config["client_id"], config["client_secret"]),
+        )
+    except auth.AuthError as exc:
+        # An invalid/revoked refresh token cannot recover by retrying. Remove
+        # that one authorization so the UI stops oscillating between
+        # connected/disconnected and gives the affected user one clear action.
+        message = str(exc).lower()
+        if any(marker in message for marker in ("invalid token", "invalid_grant", "token is invalid", "revoked")):
+            con.execute("DELETE FROM ringcentral_connections WHERE user_id = ?", (owner_id,))
+            con.commit()
+            raise auth.AuthError(
+                "This RingCentral authorization expired or was revoked. Reconnect this line once, then call again.",
+                "RINGCENTRAL_RECONNECT_REQUIRED",
+            ) from exc
+        raise
     access = str(tokens.get("access_token") or "")
     refresh = str(tokens.get("refresh_token") or "")
     if not access:
@@ -655,7 +680,15 @@ def _ringcentral_caller_ids_for_token(token: str) -> list[dict[str, str]]:
         label = "Company main" if usage == "MainCompanyNumber" else str(record.get("label") or record.get("type") or "Direct number")
         choices.append({"phoneNumber": number, "label": label, "usageType": usage})
     unique = {item["phoneNumber"]: item for item in choices}
-    return sorted(unique.values(), key=lambda item: (item["usageType"] != "MainCompanyNumber", item["phoneNumber"]))
+    # Prefer the signed-in extension's direct line. Defaulting to the company
+    # main number makes every outbound call present the company identity and
+    # hides which employee actually placed it.
+    return sorted(unique.values(), key=lambda item: (item["usageType"] == "MainCompanyNumber", item["phoneNumber"]))
+
+
+def _ringcentral_default_caller_id(choices: list[dict[str, str]], fallback: str = "") -> str:
+    direct = next((item["phoneNumber"] for item in choices if item.get("usageType") != "MainCompanyNumber"), "")
+    return direct or fallback or (choices[0]["phoneNumber"] if choices else "")
 
 
 def _normalize_north_america_number(value: str) -> str:
@@ -797,7 +830,7 @@ def ringcentral_caller_ids() -> dict[str, Any]:
     fallback = str(connection["phone_number"] or "")
     if fallback and not any(item["phoneNumber"] == fallback for item in choices):
         choices.append({"phoneNumber": fallback, "label": "Direct number", "usageType": "DirectNumber"})
-    return {"callerIds": choices, "defaultCallerId": choices[0]["phoneNumber"] if choices else fallback}
+    return {"callerIds": choices, "defaultCallerId": _ringcentral_default_caller_id(choices, fallback)}
 
 
 def _call_presence(con, user_id: str) -> dict[str, Any]:  # noqa: ANN001
@@ -1021,8 +1054,8 @@ def start_call(params: dict[str, Any]) -> dict[str, Any]:
                        if managed else _ringcentral_caller_ids_for_token(access_token))
             allowed = {item["phoneNumber"] for item in choices}
             fallback = str(rc_connection["phone_number"] or "")
-            from_number = requested_caller_id if requested_caller_id in allowed else (
-                choices[0]["phoneNumber"] if choices else fallback
+            from_number = requested_caller_id if requested_caller_id in allowed else _ringcentral_default_caller_id(
+                choices, fallback
             )
         elif provider == "aircall":
             connection = _aircall_connection(con, user["id"], include_secrets=True)
