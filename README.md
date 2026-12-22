@@ -4,6 +4,8 @@
 
 > **Deep Canvas maintainers:** begin with [DEVELOPER_HANDOFF.md](DEVELOPER_HANDOFF.md). It documents the production architecture, Hostinger deployment, both company workspaces, integrations, data-isolation rules, current blockers, testing and release procedures.
 
+> **Current project status:** read [Deep Canvas Project Onboarding, Current State, and Delivery Plan](docs/DEEP_CANVAS_CURRENT_STATE.md) for the verified team roster, recently completed work, active incidents, SaaS-readiness requirements, prioritized backlog, and definition of done.
+
 > Your On-Call AI Butler — Bringing Intelligence to Your Fingertips
 
 [![Python Version](https://img.shields.io/badge/python-3.11%2C3.12%2C3.13-blue)](https://www.python.org/)

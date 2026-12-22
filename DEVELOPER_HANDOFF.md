@@ -1,5 +1,7 @@
 # Deep Canvas Developer and Operations Handoff
 
+> **December 22, 2026 update:** also read [Deep Canvas Project Onboarding, Current State, and Delivery Plan](docs/DEEP_CANVAS_CURRENT_STATE.md). It contains the current production membership roster, recent page and integration work, the active RingCentral incident, public-launch backlog, and explicit completion standards. Where older membership or RingCentral status below conflicts with that dated snapshot, the newer status document takes precedence.
+
 Last verified: **December 9, 2026 (America/Chicago)**  
 Repository baseline: **`45c6caf` — Establish Deep Canvas production workspace baseline**  
 Production application: **https://deepcanvasai.dev**
