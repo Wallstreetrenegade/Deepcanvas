@@ -2,6 +2,10 @@
 set -eu
 
 env_file="${1:-.env.production}"
+case "$env_file" in
+  /*|./*|../*) ;;
+  *) env_file="./$env_file" ;;
+esac
 if [ ! -f "$env_file" ]; then
   echo "Missing $env_file. Copy .env.production.example and fill it in." >&2
   exit 1
