@@ -1,9 +1,9 @@
 # Deep Canvas: Project Onboarding, Current State, and Delivery Plan
 
-Last updated: **December 23, 2026 (America/Chicago)**
+Last updated: **December 24, 2026 (America/Chicago)**
 Production: **https://deepcanvasai.dev**  
 Repository branch at update: **`main`**  
-Latest local commit at update: **`876ea55` — document current project state and onboarding plan**
+Latest local commit at update: **`271fc15` — share managed phone pool across approved teams**
 
 This is the working onboarding and project-status document for developers, coding agents, QA, and operations staff joining Deep Canvas. Read this document and `DEVELOPER_HANDOFF.md` before changing code or production.
 
@@ -174,9 +174,9 @@ The following substantial work is present in the recent commit history:
 
 As of December 23, 2026, product ownership approved making all four managed RingCentral phone numbers available to both production teams. Local code now supports an explicit `RINGCENTRAL_SHARED_TEAM_IDS` backend allowlist containing Team A and Team B, while preserving the prior isolated behavior for every other workspace. Duplicate per-team line assignments are collapsed before caller IDs are returned.
 
-This change is local and tested but is **not committed, pushed, configured in production, or deployed** as of this document update. Production activation requires a backup, the two approved team IDs in the production environment, deployment of the backend change, and real call verification from one member of each team.
+The change is committed locally as `271fc15`. The backend file was copied to production on December 24 after a verified database/runtime/source/environment backup, and the app returned healthy with a passing public health check. The `RINGCENTRAL_SHARED_TEAM_IDS` production setting is intentionally not active yet, so the shared pool remains disabled until Joshua reconnects his unique extension. The commit has not been pushed remotely.
 
-A read-only production check on December 23, 2026 found only two rows in `ringcentral_team_lines`, both assigned to Premium Products Online: `+1 512-500-2785` and `+1 512-541-4073`. The connection table contains those two unique extensions plus two Team A rows that both resolve to Justin's `+1 512-430-1235` extension. Joshua's intended `+1 512-559-6335` extension is not connected. Therefore the shared-pool code cannot produce four usable lines until the duplicate Team A authorization is quarantined, Joshua reconnects the missing unique extension, and the two Team A lines are added to the managed pool.
+A read-only production check on December 23, 2026 found only two rows in `ringcentral_team_lines`, both assigned to Premium Products Online: `+1 512-500-2785` and `+1 512-541-4073`. The connection table contained those two unique extensions plus two Team A rows that both resolved to Justin's `+1 512-430-1235` extension. On December 24, the duplicate row owned by Joshua was removed transactionally after backup and exact precondition checks; Justin's row and both Premium rows remain. Joshua's intended `+1 512-559-6335` extension is still not connected. The shared pool cannot be activated with four usable lines until Joshua completes that OAuth connection and both Team A lines are added to the managed pool.
 
 Reported symptoms:
 
@@ -203,7 +203,7 @@ Competing WebPhone registrations for the same extension can cause confusing call
 - Controlled invalid/revoked refresh-token handling so the UI asks for one reconnection instead of oscillating indefinitely.
 - Focused regression tests.
 
-The backend patch was copied to production and the app container restarted on December 22, 2026. The duplicate database authorization was **not yet removed** when the diagnostic session was interrupted; the attempted quarantine command failed safely before deleting the row. Confirm database state before taking the next action.
+The original backend reliability patch was copied to production and the app container restarted on December 22, 2026. After the December 24 backup, the duplicate Joshua authorization was removed successfully and production was verified healthy. Three unique extensions remain connected: Justin's line and the two Premium lines. Joshua must reconnect using extension 104 before the four-line shared pool is activated.
 
 ### Required phone follow-up
 
