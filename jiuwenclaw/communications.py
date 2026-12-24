@@ -185,6 +185,10 @@ def _ringcentral_config() -> dict[str, str]:
         # canonical token row prevents each app login from drifting onto a
         # different (or stale) refresh-token chain.
         "shared_user_id": os.getenv("RINGCENTRAL_SHARED_USER_ID", "").strip(),
+        # A comma-separated allowlist of workspaces that intentionally share
+        # the same managed phone pool.  Membership is still checked on the
+        # server; workspaces outside this list retain their isolated lines.
+        "shared_team_ids": os.getenv("RINGCENTRAL_SHARED_TEAM_IDS", "").strip(),
     }
 
 
@@ -323,24 +327,67 @@ def _ringcentral_owner_id(con, user_id: str) -> str:  # noqa: ANN001
 
 
 def _ringcentral_team_lines(con, user_id: str) -> list[Any]:  # noqa: ANN001
-    """Return only managed lines belonging to the signed-in user's company."""
+    """Return the managed lines authorized for the signed-in user's workspace.
+
+    Workspaces in ``RINGCENTRAL_SHARED_TEAM_IDS`` intentionally use one phone
+    pool.  Every other workspace remains isolated to its own managed lines.
+    Tokens stay server-side and callers must still be authenticated members of
+    an allowlisted workspace before a shared line can be selected.
+    """
     try:
-        rows = con.execute(
-            """SELECT lines.*, rc.access_token, rc.refresh_token, rc.expires_at,
-                      rc.account_id, rc.created_at AS connection_created_at
-               FROM team_members mine
-               JOIN ringcentral_team_lines lines ON lines.team_id = mine.team_id
-               JOIN ringcentral_connections rc ON rc.user_id = lines.connection_user_id
-               WHERE mine.user_id = ?
-               ORDER BY lines.sort_order, lines.phone_number""",
-            (user_id,),
-        ).fetchall()
+        shared_team_ids = tuple(dict.fromkeys(
+            team_id.strip()
+            for team_id in _ringcentral_config().get("shared_team_ids", "").split(",")
+            if team_id.strip()
+        ))
+        shared_pool_member = False
+        if shared_team_ids:
+            placeholders = ", ".join("?" for _ in shared_team_ids)
+            shared_pool_member = con.execute(
+                f"""SELECT 1 FROM team_members
+                    WHERE user_id = ? AND team_id IN ({placeholders}) LIMIT 1""",  # noqa: S608 - placeholders only
+                (user_id, *shared_team_ids),
+            ).fetchone() is not None
+
+        if shared_pool_member:
+            placeholders = ", ".join("?" for _ in shared_team_ids)
+            rows = con.execute(
+                f"""SELECT lines.*, rc.access_token, rc.refresh_token, rc.expires_at,
+                           rc.account_id, rc.created_at AS connection_created_at
+                    FROM ringcentral_team_lines lines
+                    JOIN ringcentral_connections rc ON rc.user_id = lines.connection_user_id
+                    WHERE lines.team_id IN ({placeholders})
+                    ORDER BY lines.sort_order, lines.phone_number""",  # noqa: S608 - placeholders only
+                shared_team_ids,
+            ).fetchall()
+        else:
+            rows = con.execute(
+                """SELECT lines.*, rc.access_token, rc.refresh_token, rc.expires_at,
+                          rc.account_id, rc.created_at AS connection_created_at
+                   FROM team_members mine
+                   JOIN ringcentral_team_lines lines ON lines.team_id = mine.team_id
+                   JOIN ringcentral_connections rc ON rc.user_id = lines.connection_user_id
+                   WHERE mine.user_id = ?
+                   ORDER BY lines.sort_order, lines.phone_number""",
+                (user_id,),
+            ).fetchall()
     except Exception:  # noqa: BLE001 - installations upgrading before Team Up schema
         return []
-    if len(rows) < 2:
-        return list(rows)
-    offset = hashlib.sha256(user_id.encode("utf-8")).digest()[0] % len(rows)
-    return list(rows[offset:]) + list(rows[:offset])
+
+    # A line may already have one assignment row per team.  Collapse those
+    # assignments so each number appears once in the shared caller-ID picker.
+    unique_rows: list[Any] = []
+    seen_numbers: set[str] = set()
+    for row in rows:
+        phone_number = str(row["phone_number"] or "")
+        if phone_number in seen_numbers:
+            continue
+        seen_numbers.add(phone_number)
+        unique_rows.append(row)
+    if len(unique_rows) < 2:
+        return unique_rows
+    offset = hashlib.sha256(user_id.encode("utf-8")).digest()[0] % len(unique_rows)
+    return unique_rows[offset:] + unique_rows[:offset]
 
 
 def _ringcentral_connection(con, user_id: str) -> dict[str, Any] | None:  # noqa: ANN001

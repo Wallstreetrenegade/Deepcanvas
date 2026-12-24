@@ -1,9 +1,9 @@
 # Deep Canvas: Project Onboarding, Current State, and Delivery Plan
 
-Last updated: **December 22, 2026 (America/Chicago)**  
+Last updated: **December 23, 2026 (America/Chicago)**
 Production: **https://deepcanvasai.dev**  
 Repository branch at update: **`main`**  
-Latest local commit at update: **`32dd87a` — fix RingCentral line isolation and caller identity**
+Latest local commit at update: **`876ea55` — document current project state and onboarding plan**
 
 This is the working onboarding and project-status document for developers, coding agents, QA, and operations staff joining Deep Canvas. Read this document and `DEVELOPER_HANDOFF.md` before changing code or production.
 
@@ -132,6 +132,7 @@ These are non-negotiable engineering invariants:
 - A client-provided team ID is never sufficient authorization.
 - Browser `localStorage` is not authoritative for identity, team access, roles, credentials, or data ownership.
 - A connection owned by Team A must never be returned to Team B.
+- Approved phone-pool exception: the four centrally managed RingCentral lines may be used by authenticated members of Team A and Team B. This exception shares line availability only; OAuth tokens remain server-side, call records remain user-scoped, CRM context remains team-scoped, and no future workspace receives the pool unless it is explicitly added to the backend allowlist.
 - Imports must use an explicit target team ID.
 - New developers must test each shared feature from at least one account in each team, preferably in separate browser profiles.
 
@@ -168,6 +169,14 @@ The following substantial work is present in the recent commit history:
 “Wired” does not mean every catalog integration has a completed third-party OAuth adapter. Marketplace tiles and toggles must distinguish available, configured, connected, and not implemented states honestly.
 
 ## 8. Current critical incident: phone system
+
+### Approved shared-phone target
+
+As of December 23, 2026, product ownership approved making all four managed RingCentral phone numbers available to both production teams. Local code now supports an explicit `RINGCENTRAL_SHARED_TEAM_IDS` backend allowlist containing Team A and Team B, while preserving the prior isolated behavior for every other workspace. Duplicate per-team line assignments are collapsed before caller IDs are returned.
+
+This change is local and tested but is **not committed, pushed, configured in production, or deployed** as of this document update. Production activation requires a backup, the two approved team IDs in the production environment, deployment of the backend change, and real call verification from one member of each team.
+
+A read-only production check on December 23, 2026 found only two rows in `ringcentral_team_lines`, both assigned to Premium Products Online: `+1 512-500-2785` and `+1 512-541-4073`. The connection table contains those two unique extensions plus two Team A rows that both resolve to Justin's `+1 512-430-1235` extension. Joshua's intended `+1 512-559-6335` extension is not connected. Therefore the shared-pool code cannot produce four usable lines until the duplicate Team A authorization is quarantined, Joshua reconnects the missing unique extension, and the two Team A lines are added to the managed pool.
 
 Reported symptoms:
 
