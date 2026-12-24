@@ -612,7 +612,9 @@ def _ringcentral_access(con, user_id: str, phone_number: str = "") -> tuple[str,
         # that one authorization so the UI stops oscillating between
         # connected/disconnected and gives the affected user one clear action.
         message = str(exc).lower()
-        if any(marker in message for marker in ("invalid token", "invalid_grant", "token is invalid", "revoked")):
+        if any(marker in message for marker in (
+            "invalid token", "invalid_grant", "token is invalid", "token is expired", "revoked"
+        )):
             con.execute("DELETE FROM ringcentral_connections WHERE user_id = ?", (owner_id,))
             con.commit()
             raise auth.AuthError(
