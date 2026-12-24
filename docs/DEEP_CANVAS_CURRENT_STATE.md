@@ -3,7 +3,7 @@
 Last updated: **December 24, 2026 (America/Chicago)**
 Production: **https://deepcanvasai.dev**  
 Repository branch at update: **`main`**  
-Latest local commit at update: **`271fc15` — share managed phone pool across approved teams**
+Latest local commit at update: **`4b9c3a4` — prefill assigned RingCentral line during OAuth**
 
 This is the working onboarding and project-status document for developers, coding agents, QA, and operations staff joining Deep Canvas. Read this document and `DEVELOPER_HANDOFF.md` before changing code or production.
 
@@ -174,9 +174,9 @@ The following substantial work is present in the recent commit history:
 
 As of December 23, 2026, product ownership approved making all four managed RingCentral phone numbers available to both production teams. Local code now supports an explicit `RINGCENTRAL_SHARED_TEAM_IDS` backend allowlist containing Team A and Team B, while preserving the prior isolated behavior for every other workspace. Duplicate per-team line assignments are collapsed before caller IDs are returned.
 
-The change is committed locally as `271fc15`. The backend file was copied to production on December 24 after a verified database/runtime/source/environment backup, and the app returned healthy with a passing public health check. The `RINGCENTRAL_SHARED_TEAM_IDS` production setting is intentionally not active yet, so the shared pool remains disabled until Joshua reconnects his unique extension. The commit has not been pushed remotely.
+The shared-pool backend and frontend reconnect controls were deployed on December 24 after a verified database/runtime/source/environment/frontend backup. `RINGCENTRAL_SHARED_TEAM_IDS` is active for Team A and Team B, production environment validation passes, and the app is healthy with a passing public health check. Backend smoke checks confirm both teams resolve the same connected lines while an unrelated identity resolves none. The commits have not been pushed remotely.
 
-A read-only production check on December 23, 2026 found only two rows in `ringcentral_team_lines`, both assigned to Premium Products Online: `+1 512-500-2785` and `+1 512-541-4073`. The connection table contained those two unique extensions plus two Team A rows that both resolved to Justin's `+1 512-430-1235` extension. On December 24, the duplicate row owned by Joshua was removed transactionally after backup and exact precondition checks; Justin's row and both Premium rows remain. Joshua's intended `+1 512-559-6335` extension is still not connected. The shared pool cannot be activated with four usable lines until Joshua completes that OAuth connection and both Team A lines are added to the managed pool.
+A read-only RingCentral account check confirmed that all four direct numbers and extensions remain enabled. All four now have explicit managed-line assignments. Extensions 101 (`+1 512-430-1235`) and 102 (`+1 512-500-2785`) have refreshed working authorizations and are available to both teams. Extension 103 (`+1 512-541-4073`) had an unrecoverably expired refresh token, and extension 104 (`+1 512-559-6335`) had never held a distinct authorization; both remain hidden from the usable caller-ID list until reconnected. Deep Canvas now keeps a managed pool's `Connect my line` action available and pre-fills OAuth with the assigned direct number so shared contact email addresses do not select extension 101 accidentally.
 
 Reported symptoms:
 
@@ -203,7 +203,7 @@ Competing WebPhone registrations for the same extension can cause confusing call
 - Controlled invalid/revoked refresh-token handling so the UI asks for one reconnection instead of oscillating indefinitely.
 - Focused regression tests.
 
-The original backend reliability patch was copied to production and the app container restarted on December 22, 2026. After the December 24 backup, the duplicate Joshua authorization was removed successfully and production was verified healthy. Three unique extensions remain connected: Justin's line and the two Premium lines. Joshua must reconnect using extension 104 before the four-line shared pool is activated.
+The original backend reliability patch was copied to production and the app container restarted on December 22, 2026. After the December 24 backup, the duplicate Joshua authorization was removed successfully and production was verified healthy. The shared pool is active with extensions 101 and 102; extensions 103 and 104 require their exact RingCentral users to complete OAuth before all four can be used.
 
 ### Required phone follow-up
 
