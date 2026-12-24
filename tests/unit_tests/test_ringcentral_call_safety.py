@@ -1,4 +1,5 @@
 import sqlite3
+import urllib.parse
 
 import pytest
 
@@ -77,3 +78,35 @@ def test_expired_ringcentral_refresh_token_is_removed_once_and_requires_reconnec
     assert con.execute(
         "SELECT 1 FROM ringcentral_connections WHERE user_id = 'user-103'"
     ).fetchone() is None
+
+
+def test_ringcentral_authorization_prefills_assigned_direct_number(monkeypatch):
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    communications._ensure_schema(con)
+    con.execute(
+        """INSERT INTO ringcentral_team_lines
+           (team_id, connection_user_id, extension_id, extension_name, phone_number,
+            sort_order, created_at, updated_at)
+           VALUES ('shared-team', 'user-104', 'extension-104', 'Line 104',
+                   '+15125596335', 4, 1, 1)"""
+    )
+    con.commit()
+    monkeypatch.setattr(auth, "require_current_user", lambda: {"id": "user-104"})
+    monkeypatch.setattr(auth, "_connection", lambda: con)
+    monkeypatch.setattr(
+        communications,
+        "_require_ringcentral_config",
+        lambda: {
+            "server": "https://example.test",
+            "client_id": "client",
+            "client_secret": "secret",
+            "redirect_uri": "https://deepcanvas.example/callback",
+            "encryption_key": "key",
+        },
+    )
+
+    result = communications.create_ringcentral_authorization()
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(result["authorizationUrl"]).query)
+
+    assert query["login_hint"] == ["+15125596335"]

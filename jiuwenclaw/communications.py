@@ -428,15 +428,22 @@ def create_ringcentral_authorization() -> dict[str, Any]:
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     now = _now()
+    login_hint = ""
     with auth._connection() as con:  # noqa: SLF001
         _ensure_schema(con)
+        assigned_line = con.execute(
+            """SELECT phone_number FROM ringcentral_team_lines
+               WHERE connection_user_id = ? ORDER BY sort_order, phone_number LIMIT 1""",
+            (user["id"],),
+        ).fetchone()
+        login_hint = str(assigned_line["phone_number"] or "") if assigned_line else ""
         con.execute("DELETE FROM ringcentral_oauth_states WHERE expires_at < ? OR user_id = ?", (now, user["id"]))
         con.execute(
             "INSERT INTO ringcentral_oauth_states(state, user_id, code_verifier, expires_at) VALUES (?, ?, ?, ?)",
             (state, user["id"], verifier, now + 600),
         )
         con.commit()
-    query = urllib.parse.urlencode({
+    query_params = {
         "response_type": "code",
         "client_id": config["client_id"],
         "redirect_uri": config["redirect_uri"],
@@ -448,7 +455,10 @@ def create_ringcentral_authorization() -> dict[str, Any]:
         "code_challenge": challenge,
         "code_challenge_method": "S256",
         "prompt": "login",
-    })
+    }
+    if login_hint:
+        query_params["login_hint"] = login_hint
+    query = urllib.parse.urlencode(query_params)
     return {"authorizationUrl": f"{config['server']}/restapi/oauth/authorize?{query}"}
 
 
