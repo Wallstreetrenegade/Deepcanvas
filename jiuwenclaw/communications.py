@@ -395,9 +395,14 @@ def _ringcentral_connection(con, user_id: str) -> dict[str, Any] | None:  # noqa
     managed = _ringcentral_team_lines(con, user_id)
     if managed:
         row = managed[0]
+        personal = con.execute(
+            "SELECT user_id FROM ringcentral_connections WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
         return {
             "connected": True,
             "managed": True,
+            "personalConnected": bool(personal),
             "accountId": row["account_id"],
             "extensionId": row["extension_id"],
             "displayName": "Company RingCentral",

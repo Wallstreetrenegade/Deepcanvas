@@ -48,6 +48,8 @@ interface CommunicationsState {
   ringcentralConfigured: boolean;
   ringcentral: {
     connected: boolean;
+    managed?: boolean;
+    personalConnected?: boolean;
     extensionId?: string;
     displayName?: string;
     phoneNumber?: string;
@@ -1337,6 +1339,13 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
               <button onClick={() => void disconnectAircall()}>Disconnect</button>
             ) : phoneProvider === "aircall" ? (
               <button onClick={() => setAircallConnectOpen(true)}>Connect Aircall</button>
+            ) : phoneProvider === "ringcentral" && state?.ringcentral?.managed ? (
+              <button
+                disabled={!state?.ringcentralConfigured}
+                onClick={() => void connectRingCentral()}
+              >
+                {state.ringcentral.personalConnected ? "Reconnect my line" : "Connect my line"}
+              </button>
             ) : phoneProvider === "ringcentral" && state?.ringcentral?.connected ? (
               <button onClick={() => void disconnectRingCentral()}>
                 Disconnect

@@ -73,6 +73,7 @@ def test_approved_teams_share_all_managed_lines_without_exposing_them_to_other_t
             ('team-premium', 'premium-member'),
             ('team-other', 'other-member');
         INSERT INTO ringcentral_connections VALUES
+            ('original-member', 'a', 'r', 1, 'account', 1),
             ('line-owner-101', 'a', 'r', 1, 'account', 1),
             ('line-owner-102', 'a', 'r', 1, 'account', 1),
             ('line-owner-103', 'a', 'r', 1, 'account', 1),
@@ -100,6 +101,10 @@ def test_approved_teams_share_all_managed_lines_without_exposing_them_to_other_t
     assert {row["phone_number"] for row in original} == expected
     assert {row["phone_number"] for row in premium} == expected
     assert communications._ringcentral_team_lines(con, "other-member") == []
+    connection = communications._ringcentral_connection(con, "original-member")
+    assert connection is not None
+    assert connection["managed"] is True
+    assert connection["personalConnected"] is True
 
     monkeypatch.setattr(auth, "require_current_user", lambda: {"id": "original-member"})
     monkeypatch.setattr(auth, "_connection", lambda: con)
