@@ -11,19 +11,22 @@ if [ ! -f "$env_file" ]; then
   exit 1
 fi
 
-set -a
-# shellcheck disable=SC1090
-. "$env_file"
-set +a
+env_value() {
+  sed -n "s/^$1=//p" "$env_file" | tail -n 1 | tr -d '\r'
+}
 
 required="DOMAIN POSTGRES_PASSWORD RINGCENTRAL_CLIENT_ID RINGCENTRAL_CLIENT_SECRET RINGCENTRAL_REDIRECT_URI RINGCENTRAL_TOKEN_ENCRYPTION_KEY RINGCENTRAL_SHARED_TEAM_IDS"
 for name in $required; do
-  eval "value=\${$name:-}"
+  value="$(env_value "$name")"
   if [ -z "$value" ]; then
     echo "Missing required production setting: $name" >&2
     exit 1
   fi
 done
+
+DOMAIN="$(env_value DOMAIN)"
+RINGCENTRAL_REDIRECT_URI="$(env_value RINGCENTRAL_REDIRECT_URI)"
+DEEPCANVAS_REQUIRE_WEB_AUTH="$(env_value DEEPCANVAS_REQUIRE_WEB_AUTH)"
 
 case "$DOMAIN" in
   http://*|https://*|*/*) echo "DOMAIN must be a hostname only." >&2; exit 1 ;;
