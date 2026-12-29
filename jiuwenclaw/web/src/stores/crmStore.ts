@@ -884,6 +884,36 @@ function readLocalView(): CrmPersonalView | null {
   }
 }
 
+function viewShowsAnyLead(snapshot: CrmSnapshot, view: CrmPersonalView): boolean {
+  if (snapshot.leads.length === 0) return true;
+  const query = view.searchQuery.trim().toLowerCase();
+  const sourceFilter = view.sourceFilter === 'all' || snapshot.sourceOptions.includes(view.sourceFilter)
+    ? view.sourceFilter
+    : 'all';
+  const batchOptions = new Set(snapshot.leads.map(getLeadBatch).filter(Boolean));
+  const batchFilter = view.batchFilter === 'all' || batchOptions.has(view.batchFilter)
+    ? view.batchFilter
+    : 'all';
+  return snapshot.leads.some((lead) => {
+    if (view.stageFilter !== 'all' && lead.stage !== view.stageFilter) return false;
+    if (sourceFilter !== 'all' && lead.source !== sourceFilter) return false;
+    if (batchFilter !== 'all' && getLeadBatch(lead) !== batchFilter) return false;
+    if (!query) return true;
+    return [
+      lead.name,
+      lead.leadName,
+      lead.company,
+      lead.email,
+      lead.phone,
+      lead.address,
+      lead.owner,
+      lead.source,
+      lead.tags.join(' '),
+      ...Object.values(lead.customFields),
+    ].some((value) => value.toLowerCase().includes(query));
+  });
+}
+
 function readLocalSnapshot(): CrmSnapshot | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -1393,7 +1423,13 @@ export const useCrmStore = create<CrmState>((set, get) => ({
       const response = await fetchCrmState();
       const remoteData = response?.data;
       const remoteSnapshot = normalizeSnapshot(remoteData, createDefaultSnapshot());
-      const localView = readLocalView();
+      const savedLocalView = readLocalView();
+      // A saved search/filter that currently matches nothing made a populated
+      // team CRM look completely empty for returning users. Keep useful view
+      // preferences, but fail open to the full lead list on initial hydration.
+      const localView = savedLocalView && viewShowsAnyLead(remoteSnapshot, savedLocalView)
+        ? savedLocalView
+        : null;
       // Team state is canonical, including an intentionally empty CRM. Falling
       // back to a populated browser cache here can resurrect leads after an
       // administrator clears the shared workspace.
