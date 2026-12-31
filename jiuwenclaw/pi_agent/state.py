@@ -177,6 +177,25 @@ def _merge_crm_snapshots(current: Any, incoming: Any) -> Any:
     merged = dict(current if incoming_is_truncated else incoming)
     merged["leads"] = merged_leads
     merged["deletedLeadIds"] = tombstones
+
+    # Pipeline options and the column catalog are collaborative configuration,
+    # not per-lead data. A stale browser may still contain options or columns
+    # that another teammate explicitly deleted. Preserve the newest config as
+    # one unit so ordinary lead edits cannot resurrect those deleted values.
+    current_config_updated = str(current.get("configUpdatedAt") or "")
+    incoming_config_updated = str(incoming.get("configUpdatedAt") or "")
+    config_keys = ("columns", "stageOptions", "stageColors", "sourceOptions")
+    if current_config_updated or incoming_config_updated:
+        config_source = incoming if incoming_config_updated >= current_config_updated else current
+        for key in config_keys:
+            if key in config_source:
+                merged[key] = config_source[key]
+        merged["configUpdatedAt"] = max(current_config_updated, incoming_config_updated)
+        merged["schemaVersion"] = max(
+            int(current.get("schemaVersion") or 0),
+            int(incoming.get("schemaVersion") or 0),
+        )
+
     current_favorites_updated = str(current.get("favoriteStagesUpdatedAt") or "")
     incoming_favorites_updated = str(incoming.get("favoriteStagesUpdatedAt") or "")
     if current_favorites_updated > incoming_favorites_updated:

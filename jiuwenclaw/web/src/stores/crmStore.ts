@@ -5,9 +5,9 @@ import { getApiBase } from '../utils/env';
 
 const STORAGE_KEY_PREFIX = 'deep_canvas_crm_v2';
 const VIEW_STORAGE_KEY_PREFIX = 'deep_canvas_crm_view_v1';
-// Version 14 adds Created Time as a core column and resets personal views once
-// so every user starts with the newest leads at the top.
-const CRM_STATE_VERSION = 14;
+// Version 15 cleans the column catalog, stops unknown import headers from
+// becoming columns automatically, and timestamps shared configuration edits.
+const CRM_STATE_VERSION = 15;
 
 export const CRM_MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 export const CRM_MAX_IMPORT_ROWS = 5000;
@@ -135,6 +135,7 @@ export interface CreateLeadInput {
 interface CrmSnapshot {
   schemaVersion: number;
   columns: CrmColumn[];
+  configUpdatedAt: string;
   leads: CrmLead[];
   powerDialerLeadIds: string[];
   formQuestions: CrmFormQuestion[];
@@ -174,6 +175,7 @@ interface CrmState extends CrmSnapshot {
   setSort: (key: string) => void;
   toggleColumnVisibility: (key: string) => void;
   addCustomColumn: (label: string) => void;
+  removeCustomColumn: (key: string) => void;
   addOption: (kind: CrmOptionKind, value: string) => void;
   removeOption: (kind: CrmOptionKind, value: string) => void;
   setStageColor: (stage: string, color: string) => void;
@@ -422,7 +424,6 @@ const DEFAULT_COLUMNS: CrmColumn[] = [
   { key: 'saleAmount', label: 'Sale Value', kind: 'core', visible: true },
   { key: 'nextAction', label: 'Next Action', kind: 'core', visible: false },
   { key: 'lastContactAt', label: 'Last Contact', kind: 'core', visible: false },
-  { key: 'updatedAt', label: 'Updated', kind: 'core', visible: false },
 ];
 
 const EMPTY_IMPORT_RESULT: CrmImportResult = {
@@ -439,6 +440,14 @@ function makeId(prefix: string): string {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function nextConfigTimestamp(previous: string): string {
+  const previousTime = Date.parse(previous);
+  const nextTime = Number.isFinite(previousTime)
+    ? Math.max(Date.now(), previousTime + 1)
+    : Date.now();
+  return new Date(nextTime).toISOString();
 }
 
 function slugify(value: string): string {
@@ -667,55 +676,12 @@ function normalizeSmsTemplates(value: unknown): CrmSmsTemplate[] {
   return templates.length > 0 ? templates : DEFAULT_CRM_SMS_TEMPLATES.map((template) => ({ ...template }));
 }
 
-function labelForCustomField(key: string): string {
-  const labels: Record<string, string> = {
-    lead_gen_batch: 'Lead Gen Batch',
-    lead_gen_profile_url: 'Profile URL',
-    lead_gen_location: 'Lead Location',
-    lead_gen_industry: 'Industry',
-    lead_gen_summary: 'Lead Summary',
-    lead_gen_source_key: 'Source Key',
-    lead_gen_source_label: 'Lead Source',
-    lead_gen_source_url: 'Source URL',
-    lead_gen_source_query: 'Source Query',
-    lead_gen_source_mode: 'Source Mode',
-    lead_gen_source_actor: 'Source Actor',
-    lead_gen_scraped_at: 'Scraped At',
-  };
-  if (labels[key]) return labels[key];
-  return key
-    .replace(/^custom_/, '')
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (letter) => letter.toUpperCase())
-    .slice(0, 80);
-}
-
-function customFieldVisibleByDefault(key: string): boolean {
-  return key === 'lead_gen_batch' || key === 'lead_gen_source_label';
-}
-
-function ensureCustomFieldColumns(columns: CrmColumn[], leads: CrmLead[]): CrmColumn[] {
-  const next = [...columns];
-  leads.forEach((lead) => {
-    Object.keys(lead.customFields).forEach((fieldKey) => {
-      const cleanKey = cleanText(fieldKey, 80);
-      if (!cleanKey || next.some((column) => column.key === cleanKey)) return;
-      next.push({
-        key: cleanKey,
-        label: labelForCustomField(cleanKey),
-        kind: 'custom',
-        visible: customFieldVisibleByDefault(cleanKey),
-      });
-    });
-  });
-  return next;
-}
-
 function createDefaultSnapshot(): CrmSnapshot {
   const timestamp = nowIso();
   return {
     schemaVersion: CRM_STATE_VERSION,
     columns: DEFAULT_COLUMNS,
+    configUpdatedAt: timestamp,
     leads: [],
     powerDialerLeadIds: [],
     formQuestions: DEFAULT_CRM_FORM_QUESTIONS.map((question) => ({ ...question })),
@@ -746,7 +712,7 @@ function normalizeSnapshot(value: unknown, fallback: CrmSnapshot = createDefault
     const stageOptions = normalizeOptionList(fallback.stageOptions, CRM_STAGE_OPTIONS, leads.map((lead) => lead.stage), true);
     return {
       ...fallback,
-      columns: ensureCustomFieldColumns(fallback.columns, leads),
+      columns: normalizeColumns(fallback.columns),
       leads,
       stageOptions,
       stageColors: normalizeStageColors(fallback.stageColors, stageOptions),
@@ -760,6 +726,7 @@ function normalizeSnapshot(value: unknown, fallback: CrmSnapshot = createDefault
   if (!value || typeof value !== 'object') return fallback;
 
   const raw = value as Partial<CrmSnapshot> & Record<string, unknown>;
+  const rawSchemaVersion = Number(raw.schemaVersion ?? 0);
   const rawLeads = Array.isArray(raw.leads) ? raw.leads : Array.isArray(raw.contacts) ? raw.contacts : Array.isArray(raw.items) ? raw.items : [];
   const leads = deduplicateLeads(rawLeads.map((lead, index) => normalizeLead(lead, index)).filter((lead): lead is CrmLead => Boolean(lead)));
   const detailLeadId = cleanText(raw.detailLeadId, 80);
@@ -779,7 +746,13 @@ function normalizeSnapshot(value: unknown, fallback: CrmSnapshot = createDefault
     ? raw.statusFilter as CrmLeadStatus | 'all'
     : fallback.statusFilter;
 
-  const columns = ensureCustomFieldColumns(normalizeColumns(raw.columns), leads);
+  const normalizedColumns = normalizeColumns(raw.columns);
+  // Existing custom-field values remain on each lead for integrations,
+  // deduplication, and batch operations. Only the accidental legacy column
+  // catalog is removed during the v15 upgrade.
+  const columns = rawSchemaVersion < CRM_STATE_VERSION
+    ? normalizedColumns.filter((column) => column.kind === 'core')
+    : normalizedColumns;
   const leadIds = new Set(leads.map((lead) => lead.id));
   const powerDialerLeadIds = Array.isArray(raw.powerDialerLeadIds)
     ? raw.powerDialerLeadIds
@@ -790,6 +763,7 @@ function normalizeSnapshot(value: unknown, fallback: CrmSnapshot = createDefault
   return {
     schemaVersion: CRM_STATE_VERSION,
     columns,
+    configUpdatedAt: cleanText(raw.configUpdatedAt, 60) || (rawSchemaVersion < CRM_STATE_VERSION ? nowIso() : fallback.configUpdatedAt),
     leads,
     powerDialerLeadIds,
     formQuestions: normalizeFormQuestions(raw.formQuestions),
@@ -955,6 +929,7 @@ function crmMirrorPayload(snapshot: CrmSnapshot): Record<string, unknown> {
   return {
     schemaVersion: CRM_STATE_VERSION,
     columns: snapshot.columns,
+    configUpdatedAt: snapshot.configUpdatedAt,
     leads: snapshot.leads,
     powerDialerLeadIds: snapshot.powerDialerLeadIds,
     formQuestions: snapshot.formQuestions,
@@ -987,6 +962,7 @@ function commitSnapshot(
   immediate = false
 ): CrmSnapshot {
   let committed: CrmSnapshot | null = null;
+  if (mirror) crmLocalRevision += 1;
   set((state) => {
     const rawNextSnapshot = typeof snapshotOrUpdater === 'function' ? snapshotOrUpdater(state) : snapshotOrUpdater;
     const nextSnapshot = mirror ? touchSnapshot(rawNextSnapshot) : rawNextSnapshot;
@@ -995,6 +971,7 @@ function commitSnapshot(
       if (immediate) {
         void saveCrmState(nextSnapshot).catch((error) => {
           if (typeof console !== 'undefined') console.error('[CRM] immediate save failed', error);
+          set({ hydrationError: error instanceof Error ? error.message : 'CRM configuration could not be saved' });
         });
       } else {
         mirrorCrmSnapshot(nextSnapshot);
@@ -1145,7 +1122,10 @@ function resolveCoreField(header: string): CrmImportableField | null {
 export function getDefaultCrmImportMappings(headers: string[]): CrmImportMapping[] {
   return headers.map((header): CrmImportMapping => {
     const coreField = resolveCoreField(header);
-    const target: CrmImportTarget = coreField ?? (`custom:${header}` as CrmImportTarget);
+    // Unknown vendor/export metadata must be deliberately opted into. Treating
+    // every unrecognized header as a column created hundreds of unusable CRM
+    // fields and made later cleanup impossible.
+    const target: CrmImportTarget = coreField ?? '__ignore__';
     return { header, target };
   });
 }
@@ -1373,14 +1353,21 @@ function applyMappedImport(
     return { snapshot: state, result };
   }
 
+  const stageOptions = normalizeOptionList(state.stageOptions, CRM_STAGE_OPTIONS, nextLeads.map((lead) => lead.stage), true);
+  const sourceOptions = normalizeOptionList(state.sourceOptions, DEFAULT_SOURCE_OPTIONS, nextLeads.map((lead) => lead.source));
+  const configChanged = nextColumns.length !== state.columns.length
+    || stageOptions.length !== state.stageOptions.length
+    || sourceOptions.length !== state.sourceOptions.length;
+
   return {
     snapshot: {
       ...state,
-      columns: ensureCustomFieldColumns(nextColumns, nextLeads),
-      stageOptions: normalizeOptionList(state.stageOptions, CRM_STAGE_OPTIONS, nextLeads.map((lead) => lead.stage), true),
-      stageColors: normalizeStageColors(state.stageColors, normalizeOptionList(state.stageOptions, CRM_STAGE_OPTIONS, nextLeads.map((lead) => lead.stage), true)),
+      columns: nextColumns,
+      configUpdatedAt: configChanged ? nextConfigTimestamp(state.configUpdatedAt) : state.configUpdatedAt,
+      stageOptions,
+      stageColors: normalizeStageColors(state.stageColors, stageOptions),
       statusOptions: normalizeOptionList(state.statusOptions, CRM_STATUS_OPTIONS, nextLeads.map((lead) => lead.status), true),
-      sourceOptions: normalizeOptionList(state.sourceOptions, DEFAULT_SOURCE_OPTIONS, nextLeads.map((lead) => lead.source)),
+      sourceOptions,
       leads: [...nextLeads, ...state.leads],
       detailLeadId: nextLeads[0]?.id ?? state.detailLeadId,
     },
@@ -1566,14 +1553,31 @@ export const useCrmStore = create<CrmState>((set, get) => ({
       if (!nextColumns.some((column) => column.visible)) {
         return state;
       }
-      return { ...state, columns: nextColumns };
-    });
+      return { ...state, columns: nextColumns, configUpdatedAt: nextConfigTimestamp(state.configUpdatedAt) };
+    }, true, true);
   },
 
   addCustomColumn: (label) => {
     const cleanLabel = label.trim();
     if (!cleanLabel) return;
-    commitSnapshot(set, (state) => ({ ...state, columns: ensureColumn(state.columns, cleanLabel) }));
+    commitSnapshot(set, (state) => {
+      const columns = ensureColumn(state.columns, cleanLabel);
+      return columns === state.columns ? state : { ...state, columns, configUpdatedAt: nextConfigTimestamp(state.configUpdatedAt) };
+    }, true, true);
+  },
+
+  removeCustomColumn: (key) => {
+    const cleanKey = cleanText(key, 80);
+    if (!cleanKey) return;
+    commitSnapshot(set, (state) => {
+      const target = state.columns.find((column) => column.key === cleanKey);
+      if (!target || target.kind !== 'custom') return state;
+      return {
+        ...state,
+        columns: state.columns.filter((column) => column.key !== cleanKey),
+        configUpdatedAt: nextConfigTimestamp(state.configUpdatedAt),
+      };
+    }, true, true);
   },
 
   addOption: (kind, value) => {
@@ -1585,11 +1589,12 @@ export const useCrmStore = create<CrmState>((set, get) => ({
       return {
         ...state,
         [key]: [...state[key], cleanValue],
+        configUpdatedAt: nextConfigTimestamp(state.configUpdatedAt),
         stageColors: kind === 'stage'
           ? { ...state.stageColors, [cleanValue]: CRM_STAGE_COLOR_PALETTE[state.stageOptions.length % CRM_STAGE_COLOR_PALETTE.length] }
           : state.stageColors,
       };
-    });
+    }, true, true);
   },
 
   removeOption: (kind, value) => {
@@ -1603,13 +1608,15 @@ export const useCrmStore = create<CrmState>((set, get) => ({
       return {
         ...state,
         [key]: remaining,
+        configUpdatedAt: nextConfigTimestamp(state.configUpdatedAt),
         stageColors: nextStageColors,
         favoriteStages: kind === 'stage' ? state.favoriteStages.filter((stage) => stage !== value) : state.favoriteStages,
+        favoriteStagesUpdatedAt: kind === 'stage' ? nowIso() : state.favoriteStagesUpdatedAt,
         leads: state.leads.map((lead) => lead[kind] === value ? { ...lead, [kind]: fallback, updatedAt: nowIso() } : lead),
         stageFilter: kind === 'stage' && state.stageFilter === value ? 'all' : state.stageFilter,
         sourceFilter: kind === 'source' && state.sourceFilter === value ? 'all' : state.sourceFilter,
       };
-    });
+    }, true, true);
   },
 
   setStageColor: (stage, color) => {
@@ -1617,9 +1624,9 @@ export const useCrmStore = create<CrmState>((set, get) => ({
     const cleanColor = cleanText(color, 20).toLowerCase();
     if (!cleanStage || !/^#[0-9a-f]{6}$/.test(cleanColor)) return;
     commitSnapshot(set, (state) => state.stageOptions.includes(cleanStage)
-      ? { ...state, stageColors: { ...state.stageColors, [cleanStage]: cleanColor } }
+      ? { ...state, stageColors: { ...state.stageColors, [cleanStage]: cleanColor }, configUpdatedAt: nextConfigTimestamp(state.configUpdatedAt) }
       : state
-    );
+    , true, true);
   },
 
   toggleFavoriteStage: (stage) => {
@@ -1646,13 +1653,16 @@ export const useCrmStore = create<CrmState>((set, get) => ({
         return state;
       }
       createdLead = nextLead;
+      const stageOptions = normalizeOptionList(state.stageOptions, CRM_STAGE_OPTIONS, [nextLead.stage], true);
+      const sourceOptions = normalizeOptionList(state.sourceOptions, DEFAULT_SOURCE_OPTIONS, [nextLead.source]);
+      const configChanged = stageOptions.length !== state.stageOptions.length || sourceOptions.length !== state.sourceOptions.length;
       return {
         ...state,
-        columns: ensureCustomFieldColumns(state.columns, [nextLead]),
-        stageOptions: normalizeOptionList(state.stageOptions, CRM_STAGE_OPTIONS, [nextLead.stage], true),
-        stageColors: normalizeStageColors(state.stageColors, normalizeOptionList(state.stageOptions, CRM_STAGE_OPTIONS, [nextLead.stage], true)),
+        configUpdatedAt: configChanged ? nextConfigTimestamp(state.configUpdatedAt) : state.configUpdatedAt,
+        stageOptions,
+        stageColors: normalizeStageColors(state.stageColors, stageOptions),
         statusOptions: normalizeOptionList(state.statusOptions, CRM_STATUS_OPTIONS, [nextLead.status], true),
-        sourceOptions: normalizeOptionList(state.sourceOptions, DEFAULT_SOURCE_OPTIONS, [nextLead.source]),
+        sourceOptions,
         leads: [nextLead, ...state.leads],
         detailLeadId: nextLead.id,
       };
@@ -1708,7 +1718,6 @@ export const useCrmStore = create<CrmState>((set, get) => ({
       });
       return {
         ...state,
-        columns: ensureCustomFieldColumns(state.columns, nextLeads),
         leads: nextLeads,
         batchFilter: cleanBatch,
       };
@@ -1729,7 +1738,6 @@ export const useCrmStore = create<CrmState>((set, get) => ({
       });
       return {
         ...state,
-        columns: ensureCustomFieldColumns(state.columns, nextLeads),
         leads: nextLeads,
         batchFilter: state.batchFilter === cleanFrom ? cleanTo : state.batchFilter,
       };

@@ -979,6 +979,34 @@
   overflow: auto;
 }
 
+.feature-crm__column-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.feature-crm__column-row > button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.65rem;
+  min-height: 1.65rem;
+  padding: 0 0.42rem;
+  border: 1px solid rgba(229, 94, 94, 0.3);
+  border-radius: 0.4rem;
+  background: rgba(229, 94, 94, 0.08);
+  color: #df5d5d;
+  font-size: 0.66rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.feature-crm__column-row > button:hover,
+.feature-crm__column-row > button.is-confirming {
+  border-color: rgba(229, 94, 94, 0.72);
+  background: rgba(229, 94, 94, 0.18);
+}
+
 .feature-crm__option-manager {
   display: grid;
   gap: 0.38rem;

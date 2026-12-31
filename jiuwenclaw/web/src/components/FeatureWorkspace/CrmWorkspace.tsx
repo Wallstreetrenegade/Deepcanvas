@@ -226,6 +226,7 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
     setSort,
     toggleColumnVisibility,
     addCustomColumn,
+    removeCustomColumn,
     addOption,
     removeOption,
     setStageColor,
@@ -257,6 +258,7 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
   const [leadDraft, setLeadDraft] = useState<CreateLeadInput>(EMPTY_LEAD_DRAFT);
   const [leadFormError, setLeadFormError] = useState('');
   const [customColumnLabel, setCustomColumnLabel] = useState('');
+  const [columnDeleteConfirm, setColumnDeleteConfirm] = useState('');
   const [optionDrafts, setOptionDrafts] = useState<Record<CrmOptionKind, string>>({ stage: '', source: '' });
   const [noteDraft, setNoteDraft] = useState('');
   const [drawerTab, setDrawerTab] = useState<'details' | 'messages' | 'forms'>('details');
@@ -1572,10 +1574,28 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
           </div>
           <div className="feature-crm__column-list">
             {columns.map((column) => (
-              <label key={column.key} className="feature-crm__toggle">
-                <input type="checkbox" checked={column.visible} onChange={() => toggleColumnVisibility(column.key)} />
-                <span>{column.label}</span>
-              </label>
+              <div key={column.key} className="feature-crm__column-row">
+                <label className="feature-crm__toggle">
+                  <input type="checkbox" checked={column.visible} onChange={() => toggleColumnVisibility(column.key)} />
+                  <span>{column.label}</span>
+                </label>
+                {column.kind === 'custom' ? (
+                  <button
+                    type="button"
+                    className={columnDeleteConfirm === column.key ? 'is-confirming' : ''}
+                    onClick={() => {
+                      if (columnDeleteConfirm !== column.key) {
+                        setColumnDeleteConfirm(column.key);
+                        return;
+                      }
+                      removeCustomColumn(column.key);
+                      setColumnDeleteConfirm('');
+                    }}
+                    title={columnDeleteConfirm === column.key ? `Confirm deletion of ${column.label}` : `Delete ${column.label}`}
+                    aria-label={columnDeleteConfirm === column.key ? `Confirm deletion of ${column.label}` : `Delete ${column.label}`}
+                  >{columnDeleteConfirm === column.key ? 'Confirm' : <Trash2 size={14} />}</button>
+                ) : null}
+              </div>
             ))}
           </div>
           <div className="feature-crm__inline-field">
@@ -1591,7 +1611,7 @@ export function CrmWorkspace({ onExit }: CrmWorkspaceProps) {
             </button>
           </div>
           {customColumns.length > 0 ? (
-            <p className="feature-crm__helper">Custom fields stay available in the lead drawer and import automatically from matching CSV headers.</p>
+            <p className="feature-crm__helper">Core columns can be hidden. Custom columns can be deleted; integration metadata remains protected in the underlying lead record.</p>
           ) : null}
         </section>
 
