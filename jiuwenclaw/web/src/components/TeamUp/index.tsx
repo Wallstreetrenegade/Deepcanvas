@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  Archive, Bell, BellOff, Download, Expand, FileText, Filter, Image, LockKeyhole,
+  MessageSquareText, Minimize, MoreHorizontal, Paperclip, Phone, Pin, Plus, Search,
+  Send, Smile, Trash2, UserPlus, Users, Video, X,
+} from 'lucide-react';
 import { webRequest } from '../../services/webClient';
+import { requestDial } from '../../services/communications';
+import { useFeatureStore } from '../../stores/featureStore';
 import './style.css';
 
 const FEATURE_LABELS: Record<string, string> = {
@@ -11,8 +18,54 @@ interface TeamMember { id: string; email: string; displayName: string; role: str
 interface Team { id: string; name: string; features: string[]; members: TeamMember[]; isOwner: boolean }
 interface Invite { id: string; teamId: string; teamName: string; inviterName: string; inviterEmail: string; features: string[] }
 interface DirectContact { id: string; email: string; displayName: string }
-interface TeamState { teams: Team[]; invites: Invite[]; shareableFeatures: string[]; directContacts: DirectContact[] }
-interface TeamMessage { id: number; body: string; createdAt: number; senderUserId: string; senderName: string }
+interface TeamState {
+  teams: Team[]; invites: Invite[]; shareableFeatures: string[]; directContacts: DirectContact[];
+  conversationPreferences?: Array<ConversationPreferences & { conversationType: 'team' | 'direct'; conversationId: string }>;
+}
+interface ChatAttachment { id: string; name: string; mimeType: string; sizeBytes: number }
+interface PendingAttachment { name: string; mimeType: string; sizeBytes: number; dataUrl: string }
+interface ConversationPreferences {
+  notificationsEnabled: boolean; pinned: boolean; archived: boolean;
+  lastReadMessageId: number; clearedThroughId: number;
+}
+interface TeamMessage {
+  id: number; body: string; createdAt: number; senderUserId: string; senderName: string;
+  attachments?: ChatAttachment[];
+}
+interface ConversationSummary {
+  conversationType: 'team' | 'direct'; conversationId: string; unreadCount: number;
+  lastMessage: (TeamMessage & { hasAttachments: boolean }) | null;
+}
+interface MessageAlert { summary: ConversationSummary; message: NonNullable<ConversationSummary['lastMessage']> }
+
+const DEFAULT_PREFERENCES: ConversationPreferences = {
+  notificationsEnabled: true,
+  pinned: false,
+  archived: false,
+  lastReadMessageId: 0,
+  clearedThroughId: 0,
+};
+
+const initials = (value: string) => value.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() || '').join('') || 'DC';
+const formatBytes = (size: number) => size >= 1024 * 1024
+  ? `${(size / (1024 * 1024)).toFixed(1)} MB`
+  : `${Math.max(1, Math.round(size / 1024))} KB`;
+const preferenceKey = (kind: 'team' | 'direct', id: string) => `${kind}:${id}`;
+const formatConversationTime = (timestamp?: number) => {
+  if (!timestamp) return '';
+  const value = new Date(timestamp * 1000);
+  return value.toDateString() === new Date().toDateString()
+    ? value.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : value.toLocaleDateString([], { month: 'short', day: 'numeric' });
+};
+
+const fileToDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result || ''));
+  reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+  reader.readAsDataURL(file);
+});
+const EMOJI = ['👍', '🎉', '✅', '❤️', '😂', '👏', '🔥', '👀', '🙏', '💡'];
 
 interface TeamUpProps { currentUserId: string; disabled?: boolean }
 
@@ -33,17 +86,31 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [unreadByTeam, setUnreadByTeam] = useState<Record<string, number>>({});
-  const [messageAlert, setMessageAlert] = useState<TeamMessage | null>(null);
+  const [unreadByDirect, setUnreadByDirect] = useState<Record<string, number>>({});
+  const [conversationSummaries, setConversationSummaries] = useState<Record<string, ConversationSummary>>({});
+  const [messageAlert, setMessageAlert] = useState<MessageAlert | null>(null);
   const [chatPosition, setChatPosition] = useState<{ left: number; top: number } | null>(null);
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(null);
+  const [conversationSearch, setConversationSearch] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
+  const [chatFullscreen, setChatFullscreen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(true);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [preferences, setPreferences] = useState<ConversationPreferences>(DEFAULT_PREFERENCES);
+  const [preferenceByConversation, setPreferenceByConversation] = useState<Record<string, ConversationPreferences>>({});
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const chatPopoverRef = useRef<HTMLElement | null>(null);
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const forceLatestMessageRef = useRef(false);
   const userScrolledUpRef = useRef(false);
   const lastReadRef = useRef<Record<string, number>>({});
   const lastPolledRef = useRef<Record<string, number>>({});
+  const summaryCursorRef = useRef<Record<string, number>>({});
   const pollBusyRef = useRef(false);
   const readStorageKey = `dc-team-chat-read:${currentUserId}`;
+  const openFeature = useFeatureStore((featureState) => featureState.openFeature);
 
   const persistReadState = (next: Record<string, number>) => {
     lastReadRef.current = next;
@@ -83,6 +150,16 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
     try {
       const next = await webRequest<TeamState>('team_up.state', {}, { timeoutMs: 12000 });
       setState(next);
+      setPreferenceByConversation(Object.fromEntries((next.conversationPreferences || []).map((item) => [
+        preferenceKey(item.conversationType, item.conversationId),
+        {
+          notificationsEnabled: item.notificationsEnabled,
+          pinned: item.pinned,
+          archived: item.archived,
+          lastReadMessageId: item.lastReadMessageId,
+          clearedThroughId: item.clearedThroughId,
+        },
+      ])));
       setActiveTeamId((current) => current && next.teams.some((team) => team.id === current) ? current : next.teams[0]?.id || '');
       setActiveDirectUserId((current) => current && next.directContacts.some((contact) => contact.id === current) ? current : next.directContacts[0]?.id || '');
     } catch (error) {
@@ -93,18 +170,72 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
   const activeTeam = useMemo(() => state.teams.find((team) => team.id === activeTeamId) ?? null, [activeTeamId, state.teams]);
   const ownedTeams = useMemo(() => state.teams.filter((team) => team.isOwner), [state.teams]);
   const activeDirectContact = useMemo(() => state.directContacts.find((contact) => contact.id === activeDirectUserId) ?? null, [activeDirectUserId, state.directContacts]);
+  const activeConversationId = chatMode === 'team' ? activeTeamId : activeDirectUserId;
+  const activeConversationLabel = chatMode === 'team' ? activeTeam?.name || 'Team conversation' : activeDirectContact?.displayName || activeDirectContact?.email || 'Private conversation';
+  const activeConversationSubtitle = chatMode === 'team'
+    ? `${activeTeam?.members.length || 0} members · Team channel`
+    : activeDirectContact?.email || 'Private message';
+  const activeConversationMembers = chatMode === 'team' ? activeTeam?.members || [] : [];
+  const totalUnread = [...Object.values(unreadByTeam), ...Object.values(unreadByDirect)].reduce((total, count) => total + count, 0);
+  const normalizedConversationSearch = conversationSearch.trim().toLowerCase();
+  const visibleTeams = useMemo(() => state.teams.filter((team) => {
+    if (chatMode !== 'team') return false;
+    if (preferenceByConversation[preferenceKey('team', team.id)]?.archived && !showArchived) return false;
+    return !normalizedConversationSearch || team.name.toLowerCase().includes(normalizedConversationSearch);
+  }).sort((left, right) => {
+    if (preferenceByConversation[preferenceKey('team', left.id)]?.pinned) return -1;
+    if (preferenceByConversation[preferenceKey('team', right.id)]?.pinned) return 1;
+    return left.name.localeCompare(right.name);
+  }), [chatMode, normalizedConversationSearch, preferenceByConversation, showArchived, state.teams]);
+  const visibleDirectContacts = useMemo(() => state.directContacts.filter((contact) => {
+    if (chatMode !== 'direct') return false;
+    if (preferenceByConversation[preferenceKey('direct', contact.id)]?.archived && !showArchived) return false;
+    const searchValue = `${contact.displayName} ${contact.email}`.toLowerCase();
+    return !normalizedConversationSearch || searchValue.includes(normalizedConversationSearch);
+  }).sort((left, right) => {
+    if (preferenceByConversation[preferenceKey('direct', left.id)]?.pinned) return -1;
+    if (preferenceByConversation[preferenceKey('direct', right.id)]?.pinned) return 1;
+    return (left.displayName || left.email).localeCompare(right.displayName || right.email);
+  }), [chatMode, normalizedConversationSearch, preferenceByConversation, showArchived, state.directContacts]);
 
   const refreshMessages = useCallback(async () => {
     if (chatMode === 'team' ? !activeTeamId : !activeDirectUserId) return;
     try {
       const response = chatMode === 'team'
-        ? await webRequest<{ messages: TeamMessage[] }>('team_up.messages', { teamId: activeTeamId }, { timeoutMs: 12000 })
-        : await webRequest<{ messages: TeamMessage[] }>('team_up.direct_messages', { userId: activeDirectUserId }, { timeoutMs: 12000 });
+        ? await webRequest<{ messages: TeamMessage[]; preferences?: ConversationPreferences }>('team_up.messages', { teamId: activeTeamId }, { timeoutMs: 12000 })
+        : await webRequest<{ messages: TeamMessage[]; preferences?: ConversationPreferences }>('team_up.direct_messages', { userId: activeDirectUserId }, { timeoutMs: 12000 });
       setMessages(response.messages);
+      const nextPreferences = response.preferences ?? DEFAULT_PREFERENCES;
+      setPreferences(nextPreferences);
+      setPreferenceByConversation((current) => ({
+        ...current,
+        [preferenceKey(chatMode, chatMode === 'team' ? activeTeamId : activeDirectUserId)]: nextPreferences,
+      }));
       const latest = response.messages[response.messages.length - 1]?.id || 0;
+      const latestMessage = response.messages[response.messages.length - 1];
+      const conversationId = chatMode === 'team' ? activeTeamId : activeDirectUserId;
+      if (latestMessage) {
+        const summary: ConversationSummary = {
+          conversationType: chatMode,
+          conversationId,
+          unreadCount: 0,
+          lastMessage: { ...latestMessage, hasAttachments: Boolean(latestMessage.attachments?.length) },
+        };
+        setConversationSummaries((current) => ({ ...current, [preferenceKey(chatMode, conversationId)]: summary }));
+        summaryCursorRef.current[preferenceKey(chatMode, conversationId)] = latestMessage.id;
+      }
       if (chatMode === 'team') {
         lastPolledRef.current[activeTeamId] = Math.max(lastPolledRef.current[activeTeamId] || 0, latest);
         if (panel === 'chat') markTeamRead(activeTeamId, latest);
+      } else if (panel === 'chat') {
+        setUnreadByDirect((current) => ({ ...current, [activeDirectUserId]: 0 }));
+      }
+      if (panel === 'chat') {
+        await webRequest('team_up.conversation_read', {
+          conversationType: chatMode,
+          conversationId: chatMode === 'team' ? activeTeamId : activeDirectUserId,
+          messageId: latest,
+        }, { timeoutMs: 12000 });
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Could not load messages.');
@@ -133,6 +264,20 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
     return () => window.clearInterval(timer);
   }, [activeDirectUserId, activeTeamId, chatMode, panel, refreshMessages]);
 
+  useEffect(() => {
+    if (panel !== 'chat') return;
+    const previousOverflow = document.body.style.overflow;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPanel(null);
+    };
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [panel]);
+
   useLayoutEffect(() => {
     if (panel !== 'chat' || messages.length === 0) return;
     if (!forceLatestMessageRef.current && userScrolledUpRef.current) return;
@@ -156,36 +301,47 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
       if (pollBusyRef.current) return;
       pollBusyRef.current = true;
       try {
-        for (const team of state.teams) {
-          const hasReadCursor = Object.prototype.hasOwnProperty.call(lastReadRef.current, team.id);
-          const afterId = lastPolledRef.current[team.id] || 0;
-          const response = await webRequest<{ messages: TeamMessage[] }>('team_up.messages', { teamId: team.id, afterId }, { timeoutMs: 12000 });
-          const latest = response.messages[response.messages.length - 1]?.id || afterId;
-          lastPolledRef.current[team.id] = latest;
-          if (!hasReadCursor) {
-            markTeamRead(team.id, latest);
-            continue;
+        const response = await webRequest<{ summaries: ConversationSummary[] }>('team_up.conversation_summaries', {}, { timeoutMs: 12000 });
+        const nextSummaries: Record<string, ConversationSummary> = {};
+        const nextTeamUnread: Record<string, number> = {};
+        const nextDirectUnread: Record<string, number> = {};
+        for (const summary of response.summaries) {
+          const key = preferenceKey(summary.conversationType, summary.conversationId);
+          nextSummaries[key] = summary;
+          const isActive = panel === 'chat'
+            && summary.conversationType === chatMode
+            && summary.conversationId === (chatMode === 'team' ? activeTeamId : activeDirectUserId);
+          if (summary.conversationType === 'team') nextTeamUnread[summary.conversationId] = isActive ? 0 : summary.unreadCount;
+          else nextDirectUnread[summary.conversationId] = isActive ? 0 : summary.unreadCount;
+
+          const message = summary.lastMessage;
+          const previousId = summaryCursorRef.current[key];
+          summaryCursorRef.current[key] = Math.max(previousId || 0, message?.id || 0);
+          if (previousId === undefined || !message || message.id <= previousId || message.senderUserId === currentUserId || isActive) continue;
+          const notificationsEnabled = preferenceByConversation[key]?.notificationsEnabled ?? true;
+          if (notificationsEnabled) {
+            const alert = { summary, message };
+            setMessageAlert(alert);
+            window.setTimeout(() => setMessageAlert((current) => current?.message.id === message.id ? null : current), 6000);
           }
-          const incoming = response.messages.filter((message) => message.senderUserId !== currentUserId);
-          if (panel === 'chat' && team.id === activeTeamId) {
-            markTeamRead(team.id, latest);
-            continue;
-          }
-          if (!incoming.length) continue;
-          setUnreadByTeam((current) => ({ ...current, [team.id]: (current[team.id] || 0) + incoming.length }));
-          const newest = incoming[incoming.length - 1];
-          setMessageAlert(newest);
-          window.setTimeout(() => setMessageAlert((current) => current?.id === newest.id ? null : current), 6000);
-          if ('Notification' in window && Notification.permission === 'granted') {
-            new Notification(`${newest.senderName} sent a message`, { body: newest.body, tag: `deepcanvas-team-${team.id}` });
+          if (notificationsEnabled && 'Notification' in window && Notification.permission === 'granted') {
+            new Notification(`${message.senderName} sent a message`, {
+              body: message.body || (message.hasAttachments ? 'Sent an attachment' : 'New message'),
+              tag: `deepcanvas-${summary.conversationType}-${summary.conversationId}`,
+            });
           }
         }
+        setConversationSummaries(nextSummaries);
+        setUnreadByTeam(nextTeamUnread);
+        setUnreadByDirect(nextDirectUnread);
+      } catch {
+        // Keep the last known summaries during transient connectivity failures.
       } finally { pollBusyRef.current = false; }
     };
     void poll();
     const timer = window.setInterval(() => void poll(), 5000);
     return () => window.clearInterval(timer);
-  }, [activeTeamId, currentUserId, disabled, panel, state.teams]);
+  }, [activeDirectUserId, activeTeamId, chatMode, currentUserId, disabled, panel, preferenceByConversation, state.teams.length]);
 
   const openChat = () => {
     const opening = panel !== 'chat';
@@ -193,13 +349,36 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
       forceLatestMessageRef.current = true;
       userScrolledUpRef.current = false;
       setMessages([]);
+      setChatPosition(null);
+      setEmojiOpen(false);
+      setNotice('');
     }
     setPanel(opening ? 'chat' : null);
     if (opening) {
-      markTeamRead(activeTeamId);
+      if (chatMode === 'team') markTeamRead(activeTeamId);
+      else setUnreadByDirect((current) => ({ ...current, [activeDirectUserId]: 0 }));
       setMessageAlert(null);
       if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission();
     }
+  };
+
+  const openMessageAlert = () => {
+    if (!messageAlert) return;
+    const { summary } = messageAlert;
+    setChatMode(summary.conversationType);
+    if (summary.conversationType === 'team') {
+      setActiveTeamId(summary.conversationId);
+      markTeamRead(summary.conversationId);
+    } else {
+      setActiveDirectUserId(summary.conversationId);
+      setUnreadByDirect((current) => ({ ...current, [summary.conversationId]: 0 }));
+    }
+    setMessages([]);
+    setPreferences(preferenceByConversation[preferenceKey(summary.conversationType, summary.conversationId)] || DEFAULT_PREFERENCES);
+    forceLatestMessageRef.current = true;
+    userScrolledUpRef.current = false;
+    setMessageAlert(null);
+    setPanel('chat');
   };
 
   const toggleFeature = (feature: string) => {
@@ -271,18 +450,109 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
 
   const sendMessage = async () => {
     const body = messageDraft.trim();
-    if ((chatMode === 'team' ? !activeTeamId : !activeDirectUserId) || !body) return;
+    if ((chatMode === 'team' ? !activeTeamId : !activeDirectUserId) || (!body && pendingAttachments.length === 0)) return;
     setBusy(true);
     try {
       forceLatestMessageRef.current = true;
-      if (chatMode === 'team') await webRequest('team_up.send', { teamId: activeTeamId, body }, { timeoutMs: 12000 });
-      else await webRequest('team_up.direct_send', { userId: activeDirectUserId, body }, { timeoutMs: 12000 });
+      const attachments = pendingAttachments.map(({ name, mimeType, dataUrl }) => ({ name, mimeType, dataUrl }));
+      if (chatMode === 'team') await webRequest('team_up.send', { teamId: activeTeamId, body, attachments }, { timeoutMs: 30000 });
+      else await webRequest('team_up.direct_send', { userId: activeDirectUserId, body, attachments }, { timeoutMs: 30000 });
       setMessageDraft('');
+      setPendingAttachments([]);
+      setEmojiOpen(false);
       await refreshMessages();
       if (chatMode === 'team') markTeamRead(activeTeamId);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Could not send message.');
     } finally { setBusy(false); }
+  };
+
+  const selectAttachments = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setNotice('');
+    const selected = Array.from(files);
+    if (pendingAttachments.length + selected.length > 5) {
+      setNotice('You can attach up to five files to one message.');
+      return;
+    }
+    const totalBytes = pendingAttachments.reduce((sum, file) => sum + file.sizeBytes, 0)
+      + selected.reduce((sum, file) => sum + file.size, 0);
+    if (totalBytes > 32 * 1024 * 1024) {
+      setNotice('Attachments cannot exceed 32 MB per message.');
+      return;
+    }
+    const tooLarge = selected.find((file) => file.size === 0 || file.size > 10 * 1024 * 1024);
+    if (tooLarge) {
+      setNotice(`${tooLarge.name} must be between 1 byte and 10 MB.`);
+      return;
+    }
+    try {
+      const converted = await Promise.all(selected.map(async (file) => ({
+        name: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        dataUrl: await fileToDataUrl(file),
+      })));
+      setPendingAttachments((current) => [...current, ...converted]);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not prepare the selected files.');
+    }
+  };
+
+  const updateConversationPreference = async (update: Partial<Pick<ConversationPreferences, 'notificationsEnabled' | 'pinned' | 'archived'>>) => {
+    if (!activeConversationId) return;
+    const previous = preferences;
+    const optimistic = { ...previous, ...update };
+    setPreferences(optimistic);
+    setPreferenceByConversation((current) => ({ ...current, [preferenceKey(chatMode, activeConversationId)]: optimistic }));
+    setNotice('');
+    try {
+      const response = await webRequest<ConversationPreferences>('team_up.conversation_preferences_update', {
+        conversationType: chatMode,
+        conversationId: activeConversationId,
+        ...update,
+      }, { timeoutMs: 12000 });
+      setPreferences(response);
+      setPreferenceByConversation((current) => ({ ...current, [preferenceKey(chatMode, activeConversationId)]: response }));
+      if (update.notificationsEnabled && 'Notification' in window && Notification.permission === 'default') {
+        void Notification.requestPermission();
+      }
+    } catch (error) {
+      setPreferences(previous);
+      setPreferenceByConversation((current) => ({ ...current, [preferenceKey(chatMode, activeConversationId)]: previous }));
+      setNotice(error instanceof Error ? error.message : 'Could not update conversation settings.');
+    }
+  };
+
+  const downloadAttachment = async (attachment: ChatAttachment) => {
+    if (!activeConversationId) return;
+    setNotice('');
+    try {
+      const response = await webRequest<{ file: ChatAttachment & { dataUrl: string } }>('team_up.chat_attachment', {
+        conversationType: chatMode,
+        conversationId: activeConversationId,
+        attachmentId: attachment.id,
+      }, { timeoutMs: 30000 });
+      const anchor = document.createElement('a');
+      anchor.href = response.file.dataUrl;
+      anchor.download = response.file.name;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not download the attachment.');
+    }
+  };
+
+  const openVideoMeeting = () => {
+    setPanel(null);
+    openFeature('videoMeeting');
+  };
+
+  const openDialer = () => {
+    const label = chatMode === 'team' ? activeTeam?.name : activeDirectContact?.displayName;
+    setPanel(null);
+    requestDial({ phone: '', leadName: label || 'Team conversation' });
   };
 
   const beginEditMessage = (message: TeamMessage) => {
@@ -318,12 +588,17 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
 
   const clearChat = async () => {
     const label = chatMode === 'team' ? activeTeam?.name : activeDirectContact?.displayName;
-    if (!label || !window.confirm(`Clear the entire conversation with ${label}? This removes it for everyone in this chat.`)) return;
+    if (!label || !window.confirm(`Clear ${label} from your chat history? Other members will keep their copy.`)) return;
     setBusy(true); setNotice(''); setMessageMenuId(null);
     try {
-      if (chatMode === 'team') await webRequest('team_up.messages_clear', { teamId: activeTeamId }, { timeoutMs: 12000 });
-      else await webRequest('team_up.direct_messages_clear', { userId: activeDirectUserId }, { timeoutMs: 12000 });
-      setMessages([]); setEditingMessageId(null); setEditDraft(''); setNotice('Chat cleared.');
+      const response = await webRequest<{ clearedThroughId: number }>('team_up.conversation_clear', {
+        conversationType: chatMode,
+        conversationId: activeConversationId,
+      }, { timeoutMs: 12000 });
+      const nextPreferences = { ...preferences, clearedThroughId: response.clearedThroughId };
+      setPreferences(nextPreferences);
+      setPreferenceByConversation((current) => ({ ...current, [preferenceKey(chatMode, activeConversationId)]: nextPreferences }));
+      setMessages([]); setEditingMessageId(null); setEditDraft(''); setNotice('Conversation cleared for your account.');
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not clear chat.'); }
     finally { setBusy(false); }
   };
@@ -334,10 +609,10 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
         Team Up {state.invites.length > 0 ? <span className="team-up__count">{state.invites.length}</span> : null}
       </button>
       <button type="button" className={`team-up__header-button ${panel === 'chat' ? 'is-active' : ''}`} disabled={disabled || state.teams.length === 0} onClick={openChat}>
-        Chat {Object.values(unreadByTeam).reduce((total, count) => total + count, 0) > 0 ? <span className="team-up__count">{Object.values(unreadByTeam).reduce((total, count) => total + count, 0)}</span> : null}
+        Chat {totalUnread > 0 ? <span className="team-up__count">{totalUnread > 99 ? '99+' : totalUnread}</span> : null}
       </button>
 
-      {messageAlert ? <button type="button" className="team-up__message-alert" onClick={openChat}><strong>{messageAlert.senderName}</strong><span>{messageAlert.body}</span></button> : null}
+      {messageAlert ? <button type="button" className="team-up__message-alert" onClick={openMessageAlert}><strong>{messageAlert.message.senderName}</strong><span>{messageAlert.message.body || (messageAlert.message.hasAttachments ? 'Sent an attachment' : 'New message')}</span></button> : null}
 
       {panel === 'team' ? <button type="button" className="team-up__backdrop" aria-label="Close Team Up" onClick={() => setPanel(null)} /> : null}
 
@@ -378,54 +653,173 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
       ) : null}
 
       {panel === 'chat' ? (
-        <aside
-          ref={chatPopoverRef}
-          className="team-up__popover team-up__popover--chat"
-          aria-label="Teammate chat"
-          style={chatPosition ? { left: chatPosition.left, top: chatPosition.top, right: 'auto' } : undefined}
-        >
-          <header
-            className={`team-up__chat-drag-handle ${dragOffset ? 'is-dragging' : ''}`}
-            onPointerDown={startChatDrag}
-            onPointerMove={moveChat}
-            onPointerUp={stopChatDrag}
-            onPointerCancel={stopChatDrag}
-          ><div><span className="team-up__eyebrow">Team messages · drag to move</span><h3>Chat</h3></div><button type="button" onClick={() => setPanel(null)}>×</button></header>
-          <div className="team-up__chat-modes">
-            <button className={chatMode === 'team' ? 'is-active' : ''} onClick={() => { setChatMode('team'); setMessages([]); forceLatestMessageRef.current = true; }}>Team</button>
-            <button className={chatMode === 'direct' ? 'is-active' : ''} disabled={!state.directContacts.length} onClick={() => { setChatMode('direct'); setMessages([]); forceLatestMessageRef.current = true; }}>Private</button>
-          </div>
-          {chatMode === 'team' && state.teams.length > 1 ? <select value={activeTeamId} onChange={(event) => {
-            forceLatestMessageRef.current = true;
-            userScrolledUpRef.current = false;
-            setMessages([]);
-            setActiveTeamId(event.target.value);
-          }}>{state.teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}</select> : null}
-          {chatMode === 'direct' ? <select value={activeDirectUserId} onChange={(event) => {
-            forceLatestMessageRef.current = true;
-            userScrolledUpRef.current = false;
-            setMessages([]);
-            setActiveDirectUserId(event.target.value);
-          }}>{state.directContacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.displayName} · {contact.email}</option>)}</select> : null}
-          {chatMode === 'team' && activeTeam ? <div className="team-up__chat-meta"><span>{activeTeam.name} · {activeTeam.features.map((feature) => FEATURE_LABELS[feature] || feature).join(', ')}</span><button type="button" disabled={busy || messages.length === 0} onClick={() => void clearChat()}>Clear chat</button></div> : null}
-          {chatMode === 'direct' && activeDirectContact ? <div className="team-up__chat-meta"><span>Private conversation with {activeDirectContact.displayName}</span><button type="button" disabled={busy || messages.length === 0} onClick={() => void clearChat()}>Clear chat</button></div> : null}
-          <div
-            className="team-up__messages"
-            ref={messagesScrollRef}
-            onScroll={(event) => {
-              const container = event.currentTarget;
-              userScrolledUpRef.current = container.scrollHeight - container.scrollTop - container.clientHeight > 24;
-            }}
-          >{messages.map((message) => (
-            <article key={message.id} className={message.senderUserId === currentUserId ? 'is-mine' : ''}>
-              <div className="team-up__message-heading"><strong>{message.senderUserId === currentUserId ? 'You' : message.senderName}</strong>{message.senderUserId === currentUserId ? <div className="team-up__message-actions"><button type="button" aria-label="Message options" aria-expanded={messageMenuId === message.id} onClick={() => setMessageMenuId((current) => current === message.id ? null : message.id)}>•••</button>{messageMenuId === message.id ? <div className="team-up__message-menu"><button type="button" onClick={() => beginEditMessage(message)}>Edit</button><button type="button" className="is-danger" onClick={() => void deleteChatMessage(message.id)}>Delete</button></div> : null}</div> : null}</div>
-              {editingMessageId === message.id ? <div className="team-up__message-editor"><textarea value={editDraft} autoFocus onChange={(event) => setEditDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void saveEditedMessage(); } }} /><div><button type="button" disabled={busy || !editDraft.trim()} onClick={() => void saveEditedMessage()}>Save</button><button type="button" onClick={() => { setEditingMessageId(null); setEditDraft(''); }}>Cancel</button></div></div> : <p>{message.body}</p>}
-              <time>{new Date(message.createdAt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
-            </article>
-          ))}{messages.length === 0 ? <p className="team-up__empty">No messages yet. Start the conversation.</p> : null}</div>
-          <div className="team-up__composer"><textarea value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); } }} placeholder={chatMode === 'direct' ? 'Private message…' : 'Message your team…'} /><button disabled={busy || !messageDraft.trim()} onClick={() => void sendMessage()}>Send</button></div>
-          {notice ? <p className="team-up__notice">{notice}</p> : null}
-        </aside>
+        <>
+          <button type="button" className="team-chat__backdrop" aria-label="Close team messages" onClick={() => setPanel(null)} />
+          <aside
+            ref={chatPopoverRef}
+            className={'team-chat' + (chatFullscreen ? ' is-fullscreen' : '') + (chatPosition && !chatFullscreen ? ' is-positioned' : '') + (detailsOpen ? '' : ' details-closed')}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Team Messages"
+            style={!chatFullscreen && chatPosition ? { left: chatPosition.left, top: chatPosition.top, right: 'auto' } : undefined}
+          >
+            <header
+              className={'team-chat__topbar ' + (dragOffset ? 'is-dragging' : '')}
+              onPointerDown={chatFullscreen ? undefined : startChatDrag}
+              onPointerMove={chatFullscreen ? undefined : moveChat}
+              onPointerUp={chatFullscreen ? undefined : stopChatDrag}
+              onPointerCancel={chatFullscreen ? undefined : stopChatDrag}
+            >
+              <div className="team-chat__brand-icon"><MessageSquareText size={25} aria-hidden="true" /></div>
+              <div className="team-chat__title">
+                <h2>Team Messages</h2>
+                <p>Collaborate with your team or send private messages.</p>
+              </div>
+              <div className="team-chat__window-actions">
+                <button type="button" title={chatFullscreen ? 'Exit full screen' : 'Full screen'} aria-label={chatFullscreen ? 'Exit full screen' : 'Full screen'} onClick={() => { setChatFullscreen((value) => !value); setChatPosition(null); }}>
+                  {chatFullscreen ? <Minimize size={20} /> : <Expand size={20} />}
+                </button>
+                <button type="button" title="Close chat" aria-label="Close chat" onClick={() => setPanel(null)}><X size={22} /></button>
+              </div>
+            </header>
+
+            <div className="team-chat__layout">
+              <section className="team-chat__conversations" aria-label="Conversations">
+                <div className="team-chat__tabs" role="tablist" aria-label="Conversation type">
+                  <button type="button" role="tab" aria-selected={chatMode === 'team'} className={chatMode === 'team' ? 'is-active' : ''} onClick={() => {
+                    setChatMode('team'); setMessages([]); setPendingAttachments([]); setPreferences(preferenceByConversation[preferenceKey('team', activeTeamId)] || DEFAULT_PREFERENCES); forceLatestMessageRef.current = true;
+                  }}><Users size={18} /> Team</button>
+                  <button type="button" role="tab" aria-selected={chatMode === 'direct'} className={chatMode === 'direct' ? 'is-active' : ''} disabled={!state.directContacts.length} onClick={() => {
+                    setChatMode('direct'); setMessages([]); setPendingAttachments([]); setPreferences(preferenceByConversation[preferenceKey('direct', activeDirectUserId)] || DEFAULT_PREFERENCES); forceLatestMessageRef.current = true;
+                  }}><LockKeyhole size={18} /> Private</button>
+                </div>
+                <div className="team-chat__search">
+                  <Search size={19} aria-hidden="true" />
+                  <input value={conversationSearch} onChange={(event) => setConversationSearch(event.target.value)} placeholder="Search conversations..." aria-label="Search conversations" />
+                  <button type="button" className={showArchived ? 'is-active' : ''} title="Show archived conversations" aria-label="Show archived conversations" aria-pressed={showArchived} onClick={() => setShowArchived((value) => !value)}><Filter size={18} /></button>
+                </div>
+                <div className="team-chat__conversation-list">
+                  {visibleTeams.map((team) => {
+                    const conversationPreferences = preferenceByConversation[preferenceKey('team', team.id)];
+                    const summary = conversationSummaries[preferenceKey('team', team.id)];
+                    const unread = unreadByTeam[team.id] || 0;
+                    return <button type="button" key={team.id} className={'team-chat__conversation ' + (chatMode === 'team' && team.id === activeTeamId ? 'is-active' : '')} onClick={() => {
+                      setChatMode('team'); setActiveTeamId(team.id); setMessages([]); setPendingAttachments([]); setPreferences(conversationPreferences || DEFAULT_PREFERENCES); forceLatestMessageRef.current = true; userScrolledUpRef.current = false; markTeamRead(team.id);
+                    }}>
+                      <span className="team-chat__avatar is-team"><Users size={20} /></span>
+                      <span className="team-chat__conversation-copy"><strong>{team.name}</strong><small>{summary?.lastMessage ? `${summary.lastMessage.senderUserId === currentUserId ? 'You' : summary.lastMessage.senderName}: ${summary.lastMessage.body || 'Attachment'}` : `${team.members.length} members · ${team.features.map((feature) => FEATURE_LABELS[feature] || feature).join(', ')}`}</small></span>
+                      <span className="team-chat__conversation-meta"><time>{formatConversationTime(summary?.lastMessage?.createdAt)}</time>{conversationPreferences?.pinned ? <Pin size={13} aria-label="Pinned" /> : null}{unread > 0 ? <b>{unread > 99 ? '99+' : unread}</b> : null}</span>
+                    </button>;
+                  })}
+                  {visibleDirectContacts.map((contact) => {
+                    const conversationPreferences = preferenceByConversation[preferenceKey('direct', contact.id)];
+                    const summary = conversationSummaries[preferenceKey('direct', contact.id)];
+                    const unread = unreadByDirect[contact.id] || 0;
+                    return <button type="button" key={contact.id} className={'team-chat__conversation ' + (chatMode === 'direct' && contact.id === activeDirectUserId ? 'is-active' : '')} onClick={() => {
+                      setChatMode('direct'); setActiveDirectUserId(contact.id); setMessages([]); setPendingAttachments([]); setPreferences(conversationPreferences || DEFAULT_PREFERENCES); forceLatestMessageRef.current = true; userScrolledUpRef.current = false;
+                    }}>
+                      <span className="team-chat__avatar">{initials(contact.displayName || contact.email)}</span>
+                      <span className="team-chat__conversation-copy"><strong>{contact.displayName || contact.email}</strong><small>{summary?.lastMessage ? `${summary.lastMessage.senderUserId === currentUserId ? 'You' : summary.lastMessage.senderName}: ${summary.lastMessage.body || 'Attachment'}` : contact.email}</small></span>
+                      <span className="team-chat__conversation-meta"><time>{formatConversationTime(summary?.lastMessage?.createdAt)}</time>{conversationPreferences?.pinned ? <Pin size={13} aria-label="Pinned" /> : null}{unread > 0 ? <b>{unread > 99 ? '99+' : unread}</b> : null}</span>
+                    </button>;
+                  })}
+                  {(chatMode === 'team' ? visibleTeams.length === 0 : visibleDirectContacts.length === 0) ? <div className="team-chat__list-empty">{showArchived ? 'No matching conversations.' : 'No active conversations match your search.'}</div> : null}
+                </div>
+              </section>
+
+              <section className="team-chat__thread" aria-label={activeConversationLabel}>
+                <header className="team-chat__thread-header">
+                  <span className="team-chat__avatar is-team">{chatMode === 'team' ? <Users size={20} /> : initials(activeConversationLabel)}</span>
+                  <div><h3>{activeConversationLabel}</h3><p>{activeConversationSubtitle}</p></div>
+                  <div className="team-chat__thread-actions">
+                    <button type="button" title="Open video meeting" aria-label="Open video meeting" onClick={openVideoMeeting}><Video size={19} /></button>
+                    <button type="button" title="Open phone dialer" aria-label="Open phone dialer" onClick={openDialer}><Phone size={19} /></button>
+                    <button type="button" title="Manage team members" aria-label="Manage team members" onClick={() => setPanel('team')}><UserPlus size={19} /></button>
+                    <button type="button" className={detailsOpen ? 'is-active' : ''} title="Conversation details" aria-label="Conversation details" aria-pressed={detailsOpen} onClick={() => setDetailsOpen((value) => !value)}><MoreHorizontal size={21} /></button>
+                  </div>
+                </header>
+
+                <div
+                  className="team-chat__messages"
+                  ref={messagesScrollRef}
+                  onScroll={(event) => {
+                    const container = event.currentTarget;
+                    userScrolledUpRef.current = container.scrollHeight - container.scrollTop - container.clientHeight > 24;
+                  }}
+                >
+                  {messages.map((message, index) => {
+                    const mine = message.senderUserId === currentUserId;
+                    const messageDate = new Date(message.createdAt * 1000);
+                    const previousDate = index > 0 ? new Date(messages[index - 1].createdAt * 1000) : null;
+                    const beginsDay = !previousDate || messageDate.toDateString() !== previousDate.toDateString();
+                    const today = new Date();
+                    const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
+                    const dateLabel = messageDate.toDateString() === today.toDateString() ? 'Today'
+                      : messageDate.toDateString() === yesterday.toDateString() ? 'Yesterday'
+                        : messageDate.toLocaleDateString([], { month: 'short', day: 'numeric', year: messageDate.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+                    return <Fragment key={message.id}>
+                      {beginsDay ? <div className="team-chat__date-divider"><span>{dateLabel}</span></div> : null}
+                      <div className={'team-chat__message-row ' + (mine ? 'is-mine' : '')}>
+                      {!mine ? <span className="team-chat__avatar team-chat__message-avatar">{initials(message.senderName)}</span> : null}
+                      <article className="team-chat__message">
+                        <div className="team-chat__message-heading">
+                          <strong>{mine ? 'You' : message.senderName}</strong>
+                          {mine ? <div className="team-up__message-actions"><button type="button" aria-label="Message options" aria-expanded={messageMenuId === message.id} onClick={() => setMessageMenuId((current) => current === message.id ? null : message.id)}><MoreHorizontal size={15} /></button>{messageMenuId === message.id ? <div className="team-up__message-menu"><button type="button" onClick={() => beginEditMessage(message)}>Edit</button><button type="button" className="is-danger" onClick={() => void deleteChatMessage(message.id)}>Delete</button></div> : null}</div> : null}
+                        </div>
+                        {editingMessageId === message.id ? <div className="team-up__message-editor"><textarea value={editDraft} autoFocus onChange={(event) => setEditDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void saveEditedMessage(); } }} /><div><button type="button" disabled={busy || !editDraft.trim()} onClick={() => void saveEditedMessage()}>Save</button><button type="button" onClick={() => { setEditingMessageId(null); setEditDraft(''); }}>Cancel</button></div></div> : message.body ? <p>{message.body}</p> : null}
+                        {message.attachments?.length ? <div className="team-chat__attachments">{message.attachments.map((attachment) => <button type="button" key={attachment.id} className="team-chat__attachment" onClick={() => void downloadAttachment(attachment)}>
+                          <span>{attachment.mimeType.startsWith('image/') ? <Image size={20} /> : <FileText size={20} />}</span>
+                          <span><strong>{attachment.name}</strong><small>{formatBytes(attachment.sizeBytes)}</small></span>
+                          <Download size={18} aria-label="Download" />
+                        </button>)}</div> : null}
+                        <time>{new Date(message.createdAt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}{mine ? ' ✓' : ''}</time>
+                      </article>
+                      </div>
+                    </Fragment>;
+                  })}
+                  {messages.length === 0 ? <div className="team-chat__empty"><MessageSquareText size={34} /><strong>No messages yet</strong><span>Start the conversation with {activeConversationLabel}.</span></div> : null}
+                </div>
+
+                <div className="team-chat__compose-area">
+                  {pendingAttachments.length ? <div className="team-chat__pending-files">{pendingAttachments.map((attachment, index) => <span key={attachment.name + index}><FileText size={14} /><b>{attachment.name}</b><small>{formatBytes(attachment.sizeBytes)}</small><button type="button" aria-label={'Remove ' + attachment.name} onClick={() => setPendingAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}><X size={13} /></button></span>)}</div> : null}
+                  {emojiOpen ? <div className="team-chat__emoji-picker" role="dialog" aria-label="Choose an emoji">{EMOJI.map((emoji) => <button type="button" key={emoji} onClick={() => { setMessageDraft((value) => value + emoji); setEmojiOpen(false); }}>{emoji}</button>)}</div> : null}
+                  <div className="team-chat__composer">
+                    <input ref={fileInputRef} type="file" multiple hidden onChange={(event) => { void selectAttachments(event.target.files); event.currentTarget.value = ''; }} />
+                    <input ref={imageInputRef} type="file" multiple accept="image/*" hidden onChange={(event) => { void selectAttachments(event.target.files); event.currentTarget.value = ''; }} />
+                    <button type="button" title="Attach files" aria-label="Attach files" onClick={() => fileInputRef.current?.click()}><Plus size={21} /></button>
+                    <button type="button" title="Attach images" aria-label="Attach images" onClick={() => imageInputRef.current?.click()}><Image size={20} /></button>
+                    <button type="button" title="Attach files" aria-label="Attach files" onClick={() => fileInputRef.current?.click()}><Paperclip size={20} /></button>
+                    <button type="button" className={emojiOpen ? 'is-active' : ''} title="Add emoji" aria-label="Add emoji" aria-expanded={emojiOpen} onClick={() => setEmojiOpen((value) => !value)}><Smile size={20} /></button>
+                    <textarea value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); } }} placeholder={'Message ' + activeConversationLabel + '...'} aria-label={'Message ' + activeConversationLabel} />
+                    <button type="button" className="team-chat__send" disabled={busy || (!messageDraft.trim() && pendingAttachments.length === 0)} onClick={() => void sendMessage()}><Send size={18} /> <span>Send</span></button>
+                  </div>
+                  {notice ? <p className="team-chat__notice" role="status">{notice}</p> : null}
+                </div>
+              </section>
+
+              {detailsOpen ? <aside className="team-chat__details" aria-label="Conversation details">
+                <div className="team-chat__details-heading">
+                  <span className="team-chat__avatar is-team">{chatMode === 'team' ? <Users size={20} /> : initials(activeConversationLabel)}</span>
+                  <div><h3>{activeConversationLabel}</h3><p>{chatMode === 'team' ? 'Team collaboration across your shared workspace.' : 'Private conversation between authorized teammates.'}</p></div>
+                </div>
+                <div className="team-chat__members-heading"><strong>{chatMode === 'team' ? 'Members (' + activeConversationMembers.length + ')' : 'Participant'}</strong><button type="button" onClick={() => setPanel('team')}><Plus size={16} /> Add</button></div>
+                <div className="team-chat__members">
+                  {chatMode === 'team' ? activeConversationMembers.map((member) => <div key={member.id}><span className="team-chat__avatar">{initials(member.displayName || member.email)}</span><span><strong>{member.id === currentUserId ? (member.displayName || member.email) + ' (You)' : member.displayName || member.email}</strong><small>{member.role}</small></span></div>) : activeDirectContact ? <div><span className="team-chat__avatar">{initials(activeDirectContact.displayName || activeDirectContact.email)}</span><span><strong>{activeDirectContact.displayName || activeDirectContact.email}</strong><small>{activeDirectContact.email}</small></span></div> : null}
+                </div>
+                <div className="team-chat__settings">
+                  <button type="button" onClick={() => void updateConversationPreference({ notificationsEnabled: !preferences.notificationsEnabled })}>
+                    {preferences.notificationsEnabled ? <Bell size={19} /> : <BellOff size={19} />}<span>Notifications</span><i className={preferences.notificationsEnabled ? 'is-on' : ''} aria-label={preferences.notificationsEnabled ? 'On' : 'Off'} />
+                  </button>
+                  <button type="button" onClick={() => void updateConversationPreference({ pinned: !preferences.pinned })}>
+                    <Pin size={19} /><span>Pin conversation</span><i className={preferences.pinned ? 'is-on' : ''} aria-label={preferences.pinned ? 'On' : 'Off'} />
+                  </button>
+                  <button type="button" onClick={() => void updateConversationPreference({ archived: !preferences.archived })}><Archive size={19} /><span>{preferences.archived ? 'Restore conversation' : 'Archive conversation'}</span></button>
+                  <button type="button" className="is-danger" disabled={busy || messages.length === 0} onClick={() => void clearChat()}><Trash2 size={19} /><span>Clear messages for me</span></button>
+                </div>
+              </aside> : null}
+            </div>
+          </aside>
+        </>
       ) : null}
     </div>
   );
