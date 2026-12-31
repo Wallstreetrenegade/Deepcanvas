@@ -266,16 +266,11 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
 
   useEffect(() => {
     if (panel !== 'chat') return;
-    const previousOverflow = document.body.style.overflow;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setPanel(null);
     };
-    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', closeOnEscape);
-    };
+    return () => window.removeEventListener('keydown', closeOnEscape);
   }, [panel]);
 
   useLayoutEffect(() => {
@@ -653,13 +648,10 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
       ) : null}
 
       {panel === 'chat' ? (
-        <>
-          <button type="button" className="team-chat__backdrop" aria-label="Close team messages" onClick={() => setPanel(null)} />
-          <aside
+        <aside
             ref={chatPopoverRef}
             className={'team-chat' + (chatFullscreen ? ' is-fullscreen' : '') + (chatPosition && !chatFullscreen ? ' is-positioned' : '') + (detailsOpen ? '' : ' details-closed')}
             role="dialog"
-            aria-modal="true"
             aria-label="Team Messages"
             style={!chatFullscreen && chatPosition ? { left: chatPosition.left, top: chatPosition.top, right: 'auto' } : undefined}
           >
@@ -819,7 +811,6 @@ export function TeamUp({ currentUserId, disabled = false }: TeamUpProps) {
               </aside> : null}
             </div>
           </aside>
-        </>
       ) : null}
     </div>
   );
