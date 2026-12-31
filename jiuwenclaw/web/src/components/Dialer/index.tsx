@@ -1,16 +1,30 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRightLeft,
   Check,
+  Clock3,
+  Contact,
   Delete,
+  FileAudio,
+  Grid3X3,
   Headphones,
+  Maximize2,
   Mic,
   MicOff,
+  Minimize2,
+  MoreHorizontal,
   Pause,
   Play,
   Phone,
   PhoneCall,
+  PhoneIncoming,
+  PhoneMissed,
   PhoneOff,
+  PhoneOutgoing,
+  Search,
+  Settings,
+  UserPlus,
+  Voicemail,
   X,
 } from "lucide-react";
 import {
@@ -29,10 +43,13 @@ import {
   type DialLeadSummary,
   type DialRequestDetail,
 } from "../../services/communications";
+import { useCrmStore, type CrmLead } from "../../stores/crmStore";
 import "./style.css";
 
 interface CallRecord {
   id: string;
+  direction: "inbound" | "outbound" | string;
+  fromNumber: string;
   toNumber: string;
   leadName?: string | null;
   status: string;
@@ -40,6 +57,8 @@ interface CallRecord {
   startedAt: number;
   durationSeconds: number;
 }
+type DialerView = "keypad" | "contacts" | "recent" | "voicemails" | "recordings";
+type CallFilter = "all" | "inbound" | "outbound" | "missed" | "voicemail";
 interface CommunicationsState {
   enabled: boolean;
   callerId: string;
@@ -114,6 +133,17 @@ interface Teammate {
   };
 }
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
+const KEY_LETTERS: Record<string, string> = {
+  "2": "ABC",
+  "3": "DEF",
+  "4": "GHI",
+  "5": "JKL",
+  "6": "MNO",
+  "7": "PQRS",
+  "8": "TUV",
+  "9": "WXYZ",
+  "0": "+",
+};
 const TERMINAL: CallStatus[] = ["disconnected", "failed", "destroyed"];
 const normalizePhone = (value: string) => {
   const clean = value.trim().replace(/[^\d+]/g, "");
@@ -132,6 +162,29 @@ const formatPhone = (value: string) => {
 };
 const formatDuration = (seconds: number) =>
   `${Math.floor(Math.max(0, seconds) / 60)}:${String(Math.max(0, seconds) % 60).padStart(2, "0")}`;
+const phoneDigits = (value: string) => value.replace(/\D/g, "").slice(-10);
+const initials = (value: string) =>
+  value
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join("") || "?";
+const formatCallTime = (startedAt: number) => {
+  const date = new Date(startedAt * 1000);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const sameDay = (left: Date, right: Date) =>
+    left.getFullYear() === right.getFullYear() &&
+    left.getMonth() === right.getMonth() &&
+    left.getDate() === right.getDate();
+  const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (sameDay(date, now)) return `Today, ${time}`;
+  if (sameDay(date, yesterday)) return `Yesterday, ${time}`;
+  return date.toLocaleDateString([], { month: "short", day: "numeric" });
+};
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -172,6 +225,15 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     [number, setNumber] = useState(""),
     [status, setStatus] = useState("Ready"),
     [error, setError] = useState("");
+  const [activeView, setActiveView] = useState<DialerView>("keypad"),
+    [callFilter, setCallFilter] = useState<CallFilter>("all"),
+    [fullscreen, setFullscreen] = useState(false),
+    [settingsOpen, setSettingsOpen] = useState(false),
+    [contactSearch, setContactSearch] = useState("");
+  const [addContactOpen, setAddContactOpen] = useState(false),
+    [newContactName, setNewContactName] = useState(""),
+    [newContactEmail, setNewContactEmail] = useState("");
+  const [micLevel, setMicLevel] = useState(0);
   const [state, setState] = useState<CommunicationsState | null>(null),
     [lead, setLead] = useState<DialLeadSummary>({});
   const [busy, setBusy] = useState(false),
@@ -212,10 +274,11 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
   const [aircallPhoneAuthOpen, setAircallPhoneAuthOpen] = useState(false);
   const [aircallCallActive, setAircallCallActive] = useState(false);
   const [autoStartRequest, setAutoStartRequest] = useState(0);
-  const [panelPosition, setPanelPosition] = useState(() => ({
-    x: Math.max(12, window.innerWidth - 368),
-    y: 68,
-  }));
+  const crmLeads = useCrmStore((crm) => crm.leads);
+  const crmHydrationStatus = useCrmStore((crm) => crm.hydrationStatus);
+  const hydrateCrm = useCrmStore((crm) => crm.hydrate);
+  const addCrmLead = useCrmStore((crm) => crm.addLead);
+  const flushCrmChanges = useCrmStore((crm) => crm.flushChanges);
   const clientRef = useRef<SignalWire | null>(null),
     callRef = useRef<Call | null>(null),
     ringCentralPhoneRef = useRef<WebPhone | null>(null),
@@ -228,12 +291,41 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     terminalHandledRef = useRef(false),
     oauthPopupRef = useRef<Window | null>(null),
     aircallRef = useRef<AircallWorkspace | null>(null),
-    panelRef = useRef<HTMLElement | null>(null),
     powerDialerSessionRef = useRef(""),
     powerDialerResultReportedRef = useRef(false),
     ringbackRef = useRef<{ context: AudioContext; timer: number } | null>(null),
     stateRequestRef = useRef<Promise<CommunicationsState> | null>(null),
     activeAuthUserRef = useRef(currentAuthUserId());
+
+  const contactsByPhone = useMemo(() => {
+    const result = new Map<string, CrmLead>();
+    crmLeads.forEach((item) => {
+      const digits = phoneDigits(item.phone);
+      if (digits && !result.has(digits)) result.set(digits, item);
+    });
+    return result;
+  }, [crmLeads]);
+  const visibleContacts = useMemo(() => {
+    const query = contactSearch.trim().toLowerCase();
+    return crmLeads
+      .filter((item) => item.phone.trim())
+      .filter((item) =>
+        !query || [item.name, item.company, item.email, item.phone]
+          .some((value) => value.toLowerCase().includes(query)),
+      )
+      .slice(0, 100);
+  }, [contactSearch, crmLeads]);
+  const filteredCalls = useMemo(() => {
+    const calls = state?.calls || [];
+    if (callFilter === "all") return calls;
+    if (callFilter === "missed") {
+      return calls.filter((item) => ["failed", "no-answer"].includes(item.status));
+    }
+    if (callFilter === "voicemail") {
+      return calls.filter((item) => item.disposition === "voicemail");
+    }
+    return calls.filter((item) => item.direction === callFilter);
+  }, [callFilter, state?.calls]);
 
   const stopRingback = () => {
     const active = ringbackRef.current;
@@ -262,29 +354,6 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     ringbackRef.current = { context, timer: window.setInterval(playPulse, 6000) };
   };
 
-  const startPanelDrag = (event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
-    event.preventDefault();
-    const panel = panelRef.current;
-    if (!panel) return;
-    const rect = panel.getBoundingClientRect();
-    const offsetX = event.clientX - rect.left;
-    const offsetY = event.clientY - rect.top;
-    const move = (moveEvent: PointerEvent) => {
-      const maxX = Math.max(8, window.innerWidth - panel.offsetWidth - 8);
-      const maxY = Math.max(8, window.innerHeight - 56);
-      setPanelPosition({
-        x: Math.min(maxX, Math.max(8, moveEvent.clientX - offsetX)),
-        y: Math.min(maxY, Math.max(8, moveEvent.clientY - offsetY)),
-      });
-    };
-    const stop = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop, { once: true });
-  };
   const refreshState = async () => {
     if (stateRequestRef.current) return stateRequestRef.current;
     const request = webRequest<CommunicationsState>(
@@ -718,6 +787,57 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
       window.clearTimeout(retryTimer);
     };
   }, [disabled, state]);
+  useEffect(() => {
+    if (!open || crmHydrationStatus !== "idle") return;
+    void hydrateCrm();
+  }, [crmHydrationStatus, hydrateCrm, open]);
+  useEffect(() => {
+    if (!open || !navigator.mediaDevices?.getUserMedia) {
+      setMicLevel(0);
+      return;
+    }
+    let cancelled = false;
+    let frame = 0;
+    let stream: MediaStream | null = null;
+    let context: AudioContext | null = null;
+    void navigator.mediaDevices.getUserMedia({
+      audio: {
+        ...(inputId ? { deviceId: { exact: inputId } } : {}),
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    }).then((nextStream) => {
+      if (cancelled) {
+        nextStream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      stream = nextStream;
+      context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      context.createMediaStreamSource(nextStream).connect(analyser);
+      const samples = new Uint8Array(analyser.frequencyBinCount);
+      const measure = () => {
+        analyser.getByteFrequencyData(samples);
+        const average = samples.reduce((total, value) => total + value, 0) / samples.length;
+        setMicLevel(Math.min(8, Math.round(average / 12)));
+        frame = window.requestAnimationFrame(measure);
+      };
+      measure();
+      void loadDevices();
+    }).catch(() => {
+      setMicLevel(0);
+      void loadDevices();
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+      stream?.getTracks().forEach((track) => track.stop());
+      void context?.close();
+      setMicLevel(0);
+    };
+  }, [inputId, open]);
   useEffect(() => {
     localStorage.setItem("dc-phone-provider", phoneProvider);
   }, [phoneProvider]);
@@ -1259,12 +1379,196 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
       setBusy(false);
     }
   };
+  const selectContact = (item: CrmLead) => {
+    setNumber(normalizePhone(item.phone));
+    setLead({
+      id: item.id,
+      name: item.name,
+      leadName: item.leadName,
+      company: item.company,
+      email: item.email,
+      phone: item.phone,
+      source: item.source,
+      stage: item.stage,
+    });
+    setActiveView("keypad");
+    setStatus("Ready to call");
+    setError("");
+  };
+  const saveNewContact = async () => {
+    const name = newContactName.trim();
+    const phone = normalizePhone(number);
+    if (!name || phone.length < 12) return;
+    setBusy(true);
+    setError("");
+    try {
+      const created = addCrmLead({ name, phone, email: newContactEmail.trim() });
+      if (!created) {
+        throw new Error("This contact already exists in the CRM or could not be created.");
+      }
+      const saved = await flushCrmChanges();
+      if (!saved) throw new Error("The contact could not be saved to the shared CRM.");
+      selectContact(created);
+      setAddContactOpen(false);
+      setNewContactName("");
+      setNewContactEmail("");
+      setStatus("Contact saved to CRM");
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "The contact could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const callDisplay = (item: CallRecord) => {
+    const callNumber = item.direction === "inbound" ? item.fromNumber : item.toNumber;
+    const contact = contactsByPhone.get(phoneDigits(callNumber));
+    return {
+      name: item.leadName || contact?.name || formatPhone(callNumber),
+      number: callNumber,
+    };
+  };
+  const isMissedCall = (item: CallRecord) => ["failed", "no-answer"].includes(item.status);
+  const callRows = (items: CallRecord[]) => (
+    <div className="dc-phone__call-list">
+      {items.map((item) => {
+        const display = callDisplay(item);
+        const missed = isMissedCall(item);
+        const DirectionIcon = missed
+          ? PhoneMissed
+          : item.direction === "inbound"
+            ? PhoneIncoming
+            : PhoneOutgoing;
+        return (
+          <div className="dc-phone__call-row" key={item.id}>
+            <button
+              type="button"
+              className="dc-phone__call-main"
+              onClick={() => {
+                const contact = contactsByPhone.get(phoneDigits(display.number));
+                if (contact) selectContact(contact);
+                else {
+                  setNumber(display.number);
+                  setLead({ name: item.leadName || undefined });
+                  setActiveView("keypad");
+                }
+              }}
+            >
+              <span className="dc-phone__avatar">{initials(display.name)}</span>
+              <span className="dc-phone__call-copy">
+                <strong>{display.name}</strong>
+                <small className={missed ? "is-missed" : ""}>
+                  <DirectionIcon size={15} />
+                  {missed ? "Missed" : item.direction === "inbound" ? "Inbound" : "Outbound"}
+                  <span>·</span>
+                  {formatPhone(display.number)}
+                </small>
+              </span>
+              <span className="dc-phone__call-time">{formatCallTime(item.startedAt)}</span>
+              {item.durationSeconds > 0 ? (
+                <span className="dc-phone__duration">{formatDuration(item.durationSeconds)}</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              className="dc-phone__more"
+              aria-label={`Copy phone number for ${display.name}`}
+              title="Copy phone number"
+              onClick={() => {
+                void navigator.clipboard.writeText(display.number).then(
+                  () => setStatus("Phone number copied"),
+                  () => setError("The phone number could not be copied."),
+                );
+              }}
+            >
+              <MoreHorizontal size={19} />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
   const close = () => {
     if (callRef.current || ringCentralCallRef.current || incomingCall || aircallCallActive) return;
     setOpen(false);
     setLead({});
     setError("");
+    setFullscreen(false);
+    setSettingsOpen(false);
+    setAddContactOpen(false);
   };
+
+  const phonePanel = open ? (
+    <div className="dc-phone__backdrop" role="presentation">
+      <aside className={`dc-phone ${fullscreen ? "is-fullscreen" : ""}`} role="dialog" aria-modal="true" aria-label="Deep Canvas Phone">
+        <header className="dc-phone__header">
+          <span className="dc-phone__brand-icon"><Phone size={30} /></span>
+          <div><strong>Deep Canvas Phone</strong><span>Place a call, manage lines, and view recent activity.</span></div>
+          <button type="button" onClick={() => setFullscreen((value) => !value)} aria-label={fullscreen ? "Exit full screen" : "Full screen"}>{fullscreen ? <Minimize2 /> : <Maximize2 />}</button>
+          <button type="button" onClick={close} disabled={Boolean(callRef.current || ringCentralCallRef.current || incomingCall || aircallCallActive)} aria-label="Close phone"><X /></button>
+        </header>
+        <audio ref={audioRef} autoPlay playsInline />
+
+        <section className="dc-phone__connection-bar">
+          <span className={`dc-phone__connected ${providerCanCall(phoneProvider, state) ? "is-connected" : ""}`}><i /> {providerCanCall(phoneProvider, state) ? "Connected" : "Not connected"}</span>
+          <strong>{phoneProvider === "ringcentral" ? "RingCentral" : phoneProvider === "aircall" ? "Aircall" : "Deep Canvas Phone"}</strong>
+          <span className="dc-phone__divider" />
+          <b>{phoneProvider === "ringcentral" ? "Company Line: " : "Calling line: "}{formatPhone(ringCentralCallerId || state?.ringcentral?.phoneNumber || state?.aircall?.phoneNumber || state?.callerId || "Loading…")}</b>
+          <button type="button" className="dc-phone__settings-link" onClick={() => setSettingsOpen((value) => !value)}><Settings size={20} /> Settings</button>
+        </section>
+
+        {incomingCall ? (
+          <section className="dc-dialer__incoming dc-phone__incoming"><PhoneCall /><div><strong>Incoming transfer</strong><span>{incomingCall.fromName || "A teammate is transferring a call"}</span></div><button type="button" onClick={answerIncoming}><Check /> Accept</button><button type="button" className="is-reject" onClick={rejectIncoming}><X /> Decline</button></section>
+        ) : null}
+
+        <section className="dc-phone__configuration">
+          <label><span>Phone provider</span><select value={phoneProvider} onChange={(event) => setPhoneProvider(event.target.value as PhoneProvider)} disabled={busy}><option value="ringcentral">RingCentral</option><option value="aircall">Aircall</option><option value="signalwire">Deep Canvas Phone</option></select></label>
+          <div className={`dc-phone__provider-status ${providerCanCall(phoneProvider, state) ? "is-connected" : ""}`}><Check size={24} /><span>{providerCanCall(phoneProvider, state) ? "Connected" : "Setup required"}</span></div>
+          <label><span>Calling from</span>{phoneProvider === "ringcentral" && state?.ringcentral?.connected && ringCentralCallerIds.length ? <select aria-label="Outbound caller ID" value={ringCentralCallerId} onChange={(event) => setRingCentralCallerId(event.target.value)}>{ringCentralCallerIds.map((item) => <option key={item.phoneNumber} value={item.phoneNumber}>{item.label} · {formatPhone(item.phoneNumber)}</option>)}</select> : <div className="dc-phone__line-static"><Phone size={18} /> {formatPhone(state?.aircall?.phoneNumber || state?.callerId || "No line selected")}</div>}</label>
+        </section>
+
+        {settingsOpen ? (
+          <section className="dc-phone__settings-panel">
+            <div><strong>Connection settings</strong><small>Provider authorizations are personal; managed company lines remain controlled by the workspace.</small></div>
+            {phoneProvider === "aircall" && state?.aircall?.connected && !aircallPhoneLoggedIn ? <button type="button" onClick={() => setAircallPhoneAuthOpen(true)}>Authorize phone</button> : phoneProvider === "aircall" && state?.aircall?.connected ? <button type="button" onClick={() => void disconnectAircall()}>Disconnect Aircall</button> : phoneProvider === "aircall" ? <button type="button" onClick={() => setAircallConnectOpen(true)}>Connect Aircall</button> : phoneProvider === "ringcentral" && state?.ringcentral?.managed ? <button type="button" disabled={!state.ringcentralConfigured} onClick={() => void connectRingCentral()}>{state.ringcentral.personalConnected ? "Reconnect my line" : "Connect my line"}</button> : phoneProvider === "ringcentral" && state?.ringcentral?.connected ? <button type="button" onClick={() => void disconnectRingCentral()}>Disconnect RingCentral</button> : phoneProvider === "ringcentral" ? <button type="button" disabled={!state?.ringcentralConfigured} onClick={() => void connectRingCentral()}>Connect RingCentral</button> : null}
+          </section>
+        ) : null}
+        {aircallConnectOpen ? <section className="dc-dialer__aircall-connect dc-phone__aircall-connect"><strong>Connect Aircall</strong><small>In Aircall Dashboard, open Integrations &amp; API → API keys and create an API ID and token.</small><input value={aircallCredentials.apiId} onChange={(event) => setAircallCredentials((current) => ({ ...current, apiId: event.target.value }))} placeholder="Aircall API ID" autoComplete="off" /><input type="password" value={aircallCredentials.apiToken} onChange={(event) => setAircallCredentials((current) => ({ ...current, apiToken: event.target.value }))} placeholder="Aircall API token" autoComplete="new-password" /><div><button type="button" onClick={() => setAircallConnectOpen(false)}>Cancel</button><button type="button" disabled={busy || !aircallCredentials.apiId || !aircallCredentials.apiToken} onClick={() => void connectAircall()}>Connect</button></div></section> : null}
+
+        <div className="dc-phone__body">
+          <main className="dc-phone__workspace">
+            {activeView === "keypad" ? (
+              <>
+                <div className="dc-phone__number"><input value={number} onChange={(event) => { setNumber(event.target.value); setLead({}); }} disabled={Boolean(callRef.current || ringCentralCallRef.current)} placeholder="Enter phone number" aria-label="Phone number" /><button type="button" onClick={() => setAddContactOpen((value) => !value)} disabled={!number || crmHydrationStatus === "loading"} aria-label="Add number to CRM"><UserPlus /></button>{number ? <button type="button" className="dc-phone__delete" onClick={() => setNumber((value) => value.slice(0, -1))} disabled={Boolean(callRef.current || ringCentralCallRef.current)} aria-label="Delete digit"><Delete /></button> : null}</div>
+                {addContactOpen ? <div className="dc-phone__add-contact"><input value={newContactName} onChange={(event) => setNewContactName(event.target.value)} placeholder="Contact name" /><input value={newContactEmail} onChange={(event) => setNewContactEmail(event.target.value)} placeholder="Email (optional)" /><button type="button" onClick={() => void saveNewContact()} disabled={busy || !newContactName.trim() || normalizePhone(number).length < 12}>Save to CRM</button></div> : null}
+                <div className={`dc-dialer__status ${error ? "is-error" : ""}`}><span>{error || status}</span>{connectedAtRef.current ? <strong>{formatDuration(elapsed)}</strong> : null}</div>
+                {powerDialerSessionRef.current && (callRef.current || ringCentralCallRef.current || aircallCallActive) && !powerDialerResultReportedRef.current ? <div className="dc-dialer__power-actions"><button type="button" className="is-answered" onClick={confirmPowerDialerAnswer}><Check size={16} /> Keep call / stop queue</button><button type="button" onClick={() => void skipPowerDialerCall()}><PhoneOff size={16} /> Skip / end and next</button></div> : null}
+                <div className="dc-phone__keypad">{KEYS.map((key) => <button type="button" key={key} onClick={() => void pressKey(key)}><strong>{key}</strong>{KEY_LETTERS[key] ? <small>{KEY_LETTERS[key]}</small> : null}</button>)}</div>
+                <div className={`dc-phone__controls ${callRef.current || ringCentralCallRef.current ? "is-active-call" : ""}`}>{callRef.current || ringCentralCallRef.current ? <><button type="button" className={muted ? "is-active" : ""} onClick={() => void toggleMute()}>{muted ? <MicOff /> : <Mic />}<span>{muted ? "Unmute" : "Mute"}</span></button>{ringCentralCallRef.current ? <button type="button" className={held ? "is-active" : ""} onClick={() => void toggleHold()}>{held ? <Play /> : <Pause />}<span>{held ? "Resume" : "Hold"}</span></button> : null}<button type="button" onClick={() => setTransferOpen((value) => !value)}><ArrowRightLeft /><span>Transfer</span></button><button type="button" className="is-danger" onClick={() => void hangup()}><PhoneOff /><span>End</span></button></> : <button type="button" className="is-call" disabled={busy || !providerCanCall(phoneProvider, state) || normalizePhone(number).length < 12} onClick={() => void placeCall()}><PhoneCall /><span>{busy ? "Starting…" : "Call"}</span></button>}</div>
+              </>
+            ) : activeView === "contacts" ? (
+              <section className="dc-phone__view"><div className="dc-phone__view-title"><div><Contact /><span><strong>CRM Contacts</strong><small>Tenant-authorized leads with a phone number</small></span></div><span>{visibleContacts.length}</span></div><label className="dc-phone__search"><Search size={18} /><input value={contactSearch} onChange={(event) => setContactSearch(event.target.value)} placeholder="Search contacts…" /></label><div className="dc-phone__contacts">{visibleContacts.map((item) => <button type="button" key={item.id} onClick={() => selectContact(item)}><span className="dc-phone__avatar">{initials(item.name)}</span><span><strong>{item.name}</strong><small>{item.company || item.email || formatPhone(item.phone)}</small></span><PhoneCall size={18} /></button>)}{!visibleContacts.length ? <div className="dc-phone__empty"><Contact /><strong>No matching CRM contacts</strong><span>{crmHydrationStatus === "loading" ? "Loading the shared CRM…" : "Contacts appear here when an authorized CRM lead has a phone number."}</span></div> : null}</div></section>
+            ) : activeView === "recent" ? (
+              <section className="dc-phone__view"><div className="dc-phone__view-title"><div><Clock3 /><span><strong>Recent Calls</strong><small>Your persisted Deep Canvas call activity</small></span></div></div>{callRows(filteredCalls)}{!filteredCalls.length ? <div className="dc-phone__empty"><Clock3 /><strong>No calls in this view</strong><span>Completed calls appear here after they are placed through Deep Canvas.</span></div> : null}</section>
+            ) : activeView === "voicemails" ? (
+              <section className="dc-phone__view dc-phone__unavailable"><Voicemail /><strong>Voicemail inbox</strong><p>RingCentral voicemail access is not enabled for this connection yet. No voicemail count or message data is being simulated.</p><button type="button" onClick={() => setSettingsOpen(true)}>Review connection settings</button></section>
+            ) : (
+              <section className="dc-phone__view dc-phone__unavailable"><FileAudio /><strong>Call recordings</strong><p>Recording retrieval needs an approved RingCentral call-log and recording grant. Calls are not presented as recorded unless RingCentral supplies a real recording.</p><button type="button" onClick={() => setSettingsOpen(true)}>Review connection settings</button></section>
+            )}
+
+            {transferOpen ? <section className="dc-dialer__transfer dc-phone__transfer"><strong>Transfer call</strong>{ringCentralCallRef.current ? <div className="dc-dialer__transfer-destination"><label><span>Extension or phone number</span><input value={transferDestination} onChange={(event) => setTransferDestination(event.target.value)} placeholder="Extension 102 or (512) 555-0123" disabled={warmTransferState !== "idle"} /></label>{warmTransferState === "idle" ? <div><button type="button" disabled={!transferDestination.trim() || Boolean(transferring)} onClick={() => void startWarmTransfer()}>Warm transfer</button><button type="button" className="is-primary" disabled={!transferDestination.trim() || Boolean(transferring)} onClick={() => void blindTransfer()}>Transfer now</button></div> : <div><button type="button" disabled={Boolean(transferring)} onClick={() => void cancelWarmTransfer()}>Cancel transfer</button><button type="button" className="is-primary" disabled={warmTransferState !== "connected" || Boolean(transferring)} onClick={() => void completeWarmTransfer()}>{warmTransferState === "connected" ? "Complete transfer" : "Calling…"}</button></div>}<small>{warmTransferState === "connected" ? "The original caller is on hold while you speak with the recipient." : "Warm transfer lets you speak to the recipient first."}</small></div> : null}<strong className="dc-dialer__transfer-subhead">Available teammates</strong>{teammates.length ? teammates.map((item) => <button type="button" key={item.id} disabled={item.callPresence.status !== "available" || (Boolean(ringCentralCallRef.current) && !item.ringCentralDestination) || Boolean(transferring)} onClick={() => void transferCall(item)}><span><i className={`is-${item.callPresence.status}`} />{item.displayName}</span><small>{transferring === item.id ? "Transferring…" : item.callPresence.status === "available" ? "Available" : item.callPresence.status === "ringing" ? "Ringing" : "On a call"}</small></button>) : <p>No accepted teammates are available.</p>}</section> : null}
+            {showDisposition ? <section className="dc-dialer__disposition dc-phone__disposition"><strong>Call outcome</strong><select value={disposition} onChange={(event) => setDisposition(event.target.value)}><option value="answered">Answered</option><option value="no-answer">No answer</option><option value="voicemail">Left voicemail</option><option value="follow-up">Follow up</option><option value="bad-number">Bad number</option></select><textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Optional call notes" rows={2} /><button type="button" disabled={busy} onClick={() => void saveDisposition()}>Save outcome</button></section> : null}
+          </main>
+
+          <aside className="dc-phone__side">
+            <nav><button type="button" className={activeView === "keypad" ? "is-active" : ""} onClick={() => setActiveView("keypad")}><Grid3X3 /> Keypad</button><button type="button" className={activeView === "contacts" ? "is-active" : ""} onClick={() => setActiveView("contacts")}><Contact /> Contacts</button><button type="button" className={activeView === "recent" ? "is-active" : ""} onClick={() => setActiveView("recent")}><Clock3 /> Recent Calls</button><button type="button" className={activeView === "voicemails" ? "is-active" : ""} onClick={() => setActiveView("voicemails")}><Voicemail /> Voicemails</button><button type="button" className={activeView === "recordings" ? "is-active" : ""} onClick={() => setActiveView("recordings")}><FileAudio /> Call Recordings</button></nav>
+            <div className="dc-phone__audio"><strong><Headphones /> Audio Devices</strong><select value={outputId} onChange={(event) => void changeOutput(event.target.value)} aria-label="Speaker output"><option value="">System default</option>{audioOutputs.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label || "Speaker"}</option>)}</select><button type="button" className="dc-phone__meter-row" onClick={() => setAudioSettingsOpen((value) => !value)}><Mic /><span>Mic</span><i>{Array.from({ length: 8 }, (_, index) => <b key={index} className={index < micLevel ? "is-on" : ""} />)}</i></button><div className="dc-phone__meter-row"><Headphones /><span>Speaker</span><i>{Array.from({ length: 8 }, (_, index) => <b key={index} className={index < (audioOutputs.length ? 5 : 0) ? "is-ready" : ""} />)}</i></div>{audioSettingsOpen ? <div className="dc-phone__audio-detail"><label>Microphone<select value={inputId} onChange={(event) => void changeInput(event.target.value)}><option value="">System default</option>{audioInputs.map((item) => <option key={item.deviceId} value={item.deviceId}>{item.label || "Microphone"}</option>)}</select></label><small>Mic bars use the live browser input. Speaker bars indicate an available output device.</small></div> : null}</div>
+          </aside>
+        </div>
+
+        {activeView === "keypad" ? <section className="dc-phone__recent"><header><strong>Recent Calls</strong><button type="button" onClick={() => setActiveView("recent")}>View All →</button></header><div className="dc-phone__filters">{(["all", "inbound", "outbound", "missed", "voicemail"] as CallFilter[]).map((filter) => <button type="button" key={filter} className={callFilter === filter ? "is-active" : ""} onClick={() => setCallFilter(filter)}>{filter === "all" ? "All" : filter[0].toUpperCase() + filter.slice(1)}</button>)}</div>{callRows(filteredCalls.slice(0, 3))}{!filteredCalls.length ? <div className="dc-phone__recent-empty">No {callFilter === "all" ? "recent" : callFilter} calls yet.</div> : null}</section> : null}
+      </aside>
+    </div>
+  ) : null;
 
   return (
     <div className="dc-dialer">
@@ -1281,13 +1585,10 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
         {aircallPhoneAuthOpen ? <header><div><span>Aircall authorization</span><strong>Sign in once to enable browser calling</strong></div><button onClick={() => setAircallPhoneAuthOpen(false)}><X size={17} /></button></header> : null}
         <div id="deepcanvas-aircall-runtime" />
       </section>
-      {open ? (
-        <aside
-          ref={panelRef}
-          className="dc-dialer__panel"
-          style={{ left: panelPosition.x, top: panelPosition.y }}
-        >
-          <header onPointerDown={startPanelDrag}>
+      {phonePanel}
+      {false ? (
+        <aside className="dc-dialer__panel">
+          <header>
             <div>
               <span>Deep Canvas Phone</span>
               <strong>
@@ -1310,7 +1611,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
               <div>
                 <strong>Incoming transfer</strong>
                 <span>
-                  {incomingCall.fromName || "A teammate is transferring a call"}
+                  {incomingCall?.fromName || "A teammate is transferring a call"}
                 </span>
               </div>
               <button onClick={answerIncoming}>
@@ -1331,7 +1632,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
                 <option value="ringcentral">RingCentral</option>
                 <option value="signalwire">Deep Canvas Phone</option>
               </select>
-              <small>{phoneProvider === "aircall" ? (state?.aircall?.connected ? `${state.aircall.userName || "Aircall"} connected` : "Connect your Aircall account") : phoneProvider === "ringcentral" ? (state?.ringcentral?.connected ? `${state.ringcentral.displayName || "RingCentral"} connected` : "Optional user connection") : "SignalWire browser calling"}</small>
+              <small>{phoneProvider === "aircall" ? (state?.aircall?.connected ? `${state?.aircall?.userName || "Aircall"} connected` : "Connect your Aircall account") : phoneProvider === "ringcentral" ? (state?.ringcentral?.connected ? `${state?.ringcentral?.displayName || "RingCentral"} connected` : "Optional user connection") : "SignalWire browser calling"}</small>
             </div>
             {phoneProvider === "aircall" && state?.aircall?.connected && !aircallPhoneLoggedIn ? (
               <button onClick={() => setAircallPhoneAuthOpen(true)}>Authorize Phone</button>
@@ -1344,7 +1645,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
                 disabled={!state?.ringcentralConfigured}
                 onClick={() => void connectRingCentral()}
               >
-                {state.ringcentral.personalConnected ? "Reconnect my line" : "Connect my line"}
+                {state?.ringcentral?.personalConnected ? "Reconnect my line" : "Connect my line"}
               </button>
             ) : phoneProvider === "ringcentral" && state?.ringcentral?.connected ? (
               <button onClick={() => void disconnectRingCentral()}>
@@ -1385,13 +1686,13 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
             ) : (
               <strong>
                 {phoneProvider === "aircall"
-                  ? state?.aircall?.phoneNumber ? formatPhone(state.aircall.phoneNumber) : "Connect Aircall"
+                  ? state?.aircall?.phoneNumber ? formatPhone(state?.aircall?.phoneNumber || "") : "Connect Aircall"
                   : phoneProvider === "ringcentral" && state?.ringcentral?.connected
-                  ? state.ringcentral.phoneNumber
-                    ? formatPhone(state.ringcentral.phoneNumber)
+                  ? state?.ringcentral?.phoneNumber
+                    ? formatPhone(state?.ringcentral?.phoneNumber || "")
                     : "RingCentral"
                   : state?.callerId
-                    ? formatPhone(state.callerId)
+                    ? formatPhone(state?.callerId || "")
                     : "Loading…"}
               </strong>
             )}
@@ -1612,7 +1913,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
           {!showDisposition && !callRef.current && state?.calls.length ? (
             <section className="dc-dialer__recent">
               <strong>Recent</strong>
-              {state.calls.slice(0, 3).map((item) => (
+              {(state?.calls || []).slice(0, 3).map((item) => (
                 <button
                   key={item.id}
                   onClick={() => {
