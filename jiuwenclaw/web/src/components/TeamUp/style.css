@@ -117,13 +117,17 @@
   --chat-accent-soft: rgba(20, 125, 245, .14);
   --chat-surface: var(--chrome-strong);
   --chat-surface-muted: var(--secondary);
-  position: fixed; z-index: 110; top: 50%; left: 50%;
-  width: min(98rem, calc(100vw - 3rem)); height: min(55rem, calc(100vh - 4.5rem));
+  position: fixed; z-index: 110; top: max(.75rem, env(safe-area-inset-top)); left: 50%;
+  width: min(98rem, calc(100vw - 3rem));
+  height: min(55rem, calc(100vh - 1.5rem));
+  height: min(55rem, calc(100dvh - 1.5rem));
+  max-height: calc(100vh - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
   display: flex; flex-direction: column; overflow: hidden;
   border: 1px solid var(--border); border-radius: 1.1rem;
   background: var(--chat-surface); color: var(--text);
   box-shadow: 0 28px 90px rgba(0, 0, 0, .48);
-  transform: translate(-50%, -50%);
+  transform: translateX(-50%);
 }
 .team-chat.is-positioned { transform: none; }
 .team-chat.is-fullscreen { inset: .75rem; width: auto; height: auto; transform: none; }
