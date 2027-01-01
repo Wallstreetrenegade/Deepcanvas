@@ -1,9 +1,11 @@
 # Deep Canvas Developer and Operations Handoff
 
-> **December 22, 2026 update:** also read [Deep Canvas Project Onboarding, Current State, and Delivery Plan](docs/DEEP_CANVAS_CURRENT_STATE.md). It contains the current production membership roster, recent page and integration work, the active RingCentral incident, public-launch backlog, and explicit completion standards. Where older membership or RingCentral status below conflicts with that dated snapshot, the newer status document takes precedence.
+> **December 31, 2026 update:** production now has one unified `Joshua + Justin` workspace with ten members. Also read [Deep Canvas Project Onboarding, Current State, and Delivery Plan](docs/DEEP_CANVAS_CURRENT_STATE.md) for the verified status and the [December 31 engineering handoff](docs/DEEP_CANVAS_ENGINEERING_HANDOFF_2026-12-31.md) for the exact deployed/local boundary, release evidence, rollback anchors, and continuation steps. Where older information conflicts, the current-state document takes precedence.
 
-Last verified: **December 9, 2026 (America/Chicago)**  
-Repository baseline: **`45c6caf` — Establish Deep Canvas production workspace baseline**  
+Last verified: **December 31, 2026 (America/Chicago)**
+
+Latest pushed and deployed baseline: **`61a5e58` — keep dialer resizable within viewport**
+
 Production application: **https://deepcanvasai.dev**
 
 This document is the primary handoff for engineers and coding agents working on Deep Canvas. Read it completely before changing production. The product is a customized, multi-tenant business workspace built from the JiuwenClaw codebase. The current product name is **Deep Canvas**, and its permanent assistant name is **Chappie**.
@@ -12,16 +14,17 @@ This document is the primary handoff for engineers and coding agents working on 
 
 ## 1. Current status at handoff
 
-- The local source tree is committed at `45c6caf`.
-- The React/TypeScript production build passes.
-- The focused Deep Canvas backend suite passes: **25 tests passed**.
-- Production is hosted on a Hostinger VPS and runs as Docker Compose services behind Caddy.
-- PostgreSQL is the production database.
-- Two company/team workspaces are active and must remain strictly isolated.
-- Both automatic CRM import timers are enabled and run every minute.
-- RingCentral OAuth is currently blocked by a redirect-URI mismatch described in section 12.
-- Production has no active RingCentral connection rows as of this handoff; the invalid encrypted connection was removed safely.
-- The next requested CRM enhancement is documented in section 18.
+- `main` matches `origin/main` through `61a5e58`; release tags `crm-dialer-20261231-1` and `crm-dialer-20261231-2` identify the December 31 phone releases.
+- The working tree is intentionally dirty with local Commas implementation, its plan/tests/migration/timer files, the team-merge migration, and related Team/feature UI changes. Preserve these files; they are not production evidence.
+- The React/TypeScript production build passes. `npm run lint` does not currently run because the repository has ESLint dependencies/script but no checked-in configuration.
+- Production is hosted on a Hostinger VPS, runs Docker Compose behind Caddy, and uses PostgreSQL 17 plus `/var/lib/deepcanvas` runtime data.
+- One ten-member `Joshua + Justin` production workspace is active. Multi-tenant authorization remains mandatory for every future/test workspace.
+- The production CRM contained 2,770 leads at final verification. Pipeline configuration deletion durability and stale personal-view recovery are deployed.
+- Team Messages and the viewport-safe, resizable phone workspace are deployed. Production health and public health checks passed.
+- Four managed RingCentral assignments exist. Availability is token/extension specific; the final Terry smoke check found his expected line and three usable caller IDs, not proof that all four authorizations were active.
+- Google Sheets synchronization succeeds. QLabs still receives the pre-existing upstream `401 Unauthorized` and requires provider credential repair.
+- Commas Revenue Hub is local only: no Commas commit, remote push, production migration, configuration, webhook, or deployment exists.
+- Exact release evidence and next work are in `docs/DEEP_CANVAS_ENGINEERING_HANDOFF_2026-12-31.md`.
 
 ## 2. Product scope
 
@@ -66,8 +69,10 @@ Important paths:
 | `jiuwenclaw/pi_agent/state.py` | Durable feature state, merge rules, team-scoped CRM/Kanban state |
 | `jiuwenclaw/communications.py` | RingCentral, Aircall, calls, presence and call audit logic |
 | `jiuwenclaw/google_calendar.py` | Google OAuth, calendar/email capabilities, scheduling and audit |
-| `jiuwenclaw/google_sheets_sync.py` | Original-team Google Sheets CRM importer |
-| `jiuwenclaw/qlabs_buyers_sync.py` | New-team QLabs confirmed-buyers importer |
+| `jiuwenclaw/google_sheets_sync.py` | Unified-team Google Sheets CRM importer |
+| `jiuwenclaw/qlabs_buyers_sync.py` | Unified-team QLabs confirmed-buyers importer |
+| `jiuwenclaw/commas.py` | Local-only Commas service, synchronization, webhooks and CRM promotion |
+| `jiuwenclaw/commas_reconcile.py` | Local-only Commas reconciliation entry point |
 | `jiuwenclaw/slim_chat.py` | Chat sessions, messages, favorites, titles and daily briefings |
 | `jiuwenclaw/agent_memory.py` | Durable user memory and session summaries |
 | `jiuwenclaw/agent_governance.py` | Tool authorization and audit boundaries |
@@ -195,7 +200,7 @@ It also bind-mounts:
 
 These mounts were added after a container recreation silently restored stale JiuwenClaw browser assets and caused endless “Loading config” behavior. Do not remove these mounts until the image/release process is consolidated and verified.
 
-At handoff, `/opt/deepcanvas/app` on the server is **not a Git checkout**. Production has historically been updated by copying selected source/build files and recreating the container. A new maintainer should migrate it to a clean tagged checkout or artifact-based release process, but only after taking a backup and comparing the server tree with commit `45c6caf`.
+At handoff, `/opt/deepcanvas/app` on the server is **not a Git checkout**. Production has historically been updated by copying selected source/build files and recreating the container. A new maintainer should migrate it to a clean tagged checkout or artifact-based release process, but only after taking a backup and comparing the server tree, mounted files, and public assets with the intended release commit. The latest CRM/dialer baseline is `61a5e58`; other selectively deployed files may come from their own recorded releases.
 
 Never run `git reset --hard`, delete `/var/lib/deepcanvas`, or remove Docker volumes as part of deployment.
 
@@ -209,7 +214,7 @@ Never run `git reset --hard`, delete `/var/lib/deepcanvas`, or remove Docker vol
 6. Build the image.
 7. Recreate only the app service unless the database or proxy configuration changed.
 8. Wait for `healthy`.
-9. Run smoke tests for both companies with separate accounts.
+9. Run smoke tests with owner/admin/member accounts and a separate unauthorized test workspace where relevant.
 
 Commands after the server source is safely synchronized:
 
@@ -244,20 +249,22 @@ Key tables currently include:
 - Google: `google_calendar_connections`, `google_calendar_oauth_states`, `google_calendar_audit`, `google_calendar_change_confirmations`, `google_workspace_capabilities`, `google_email_send_confirmations`.
 - Agent controls: `agent_tool_audit`.
 
-At handoff there were 6 chat sessions, 18 stored chat messages, and 0 extracted durable-memory records. Do not interpret a zero memory count as a schema failure; memory extraction depends on successful model runs and eligible content.
+The December 9 counts of 6 chat sessions, 18 stored chat messages, and 0 extracted durable-memory records are historical baseline figures, not current production counts. Do not use them for incident decisions. A zero memory count is not automatically a schema failure; extraction depends on successful model runs and eligible content.
+
+Team messaging also uses `chat_conversation_preferences`, `team_message_attachments`, and `direct_message_attachments`. The local-only Commas migration adds dedicated `commas_*` connection, sync, webhook, people, product, transaction, subscription, CRM-link, preview, and audit tables; none has been applied in production.
 
 Runtime files under `/var/lib/deepcanvas` include user/team feature scopes, generated workspace content, storage files and application runtime data. PostgreSQL alone is not a complete backup.
 
 ## 10. Teams, memberships and isolation
 
-There are two active company workspaces. They must never see each other's CRM leads, Kanban boards, files, tasks, chat memory, calendars, phone tokens, or credentials.
+There is one active production workspace. On December 29, 2026, `Premium Products Online` was merged transactionally into `Joshua + Justin` and the source workspace was removed. Future or test workspaces must remain isolated on the backend.
 
-### Company A: original AI Systems side
+### Unified production workspace
 
 Database team:
 
 ```text
-Name: Joshua + Justin + Reece
+Name: Joshua + Justin
 ID: team_cf4af23849f84ec5bcae880ee8d1dcc4
 Owner: joshua@digitalarkitects.com
 ```
@@ -265,35 +272,19 @@ Owner: joshua@digitalarkitects.com
 Members:
 
 - Joshua — owner
+- Chris Holmgren — admin
 - Justin — member
-- Reece — member
-- Allie Boyd — member
-
-Team feature grants currently recorded: `crm`, `kanban`.
-
-Automatic lead source: Google Sheets CSV importer. These are the original **AI Systems** leads.
-
-### Company B: new team / Money Labs buyer side
-
-Database team:
-
-```text
-Name: Premium Products Online
-ID: team_fb40c755f1c54ff6a7509ab397789f9e
-Owner: chris@premiumproducts-online.com
-```
-
-Members:
-
-- Chris Holmgren — owner
-- Rob Stahura — member
-- Von Peterman — member
-- Travis Ballard — member
+- Joel Sechrist — member
 - Joshua Support — member
+- Mai Templo — member
+- Rob Stahura — member
+- Terry Austin — member
+- Travis Ballard — member
+- Von Peterman — member
 
-Team feature grants currently recorded: `crm`, `kanban`, `lead_gen`, `project_flow`, `storage`, `video_meeting`.
+Team feature grants: `crm`, `kanban`, `lead_gen`, `project_flow`, `storage`, `video_meeting`.
 
-Automatic CRM source: QLabs **confirmed buyers only**. Do not import QLabs opt-in leads. Imported records use `Money Labs` as the CRM lead-name/source label.
+Automatic CRM sources: Google Sheets and QLabs **confirmed buyers only**. Do not import QLabs opt-in leads. The retired Premium team ID must not be restored or used as an import target.
 
 ### Isolation implementation
 
@@ -301,11 +292,11 @@ Automatic CRM source: QLabs **confirmed buyers only**. Do not import QLabs opt-i
 - Shared feature state resolves to a team scope under `/var/lib/deepcanvas/teams/<team-id>/pi_agent`.
 - `pi_agent/state.py` enforces merge and persistence rules.
 - Integration connection ownership must resolve by authenticated user and company membership.
-- RingCentral sharing, if enabled, is constrained by same-company membership. See `test_ringcentral_company_isolation.py`.
+- RingCentral sharing is constrained to the unified production team allowlist. See `test_ringcentral_company_isolation.py`.
 - Model credentials and memory are user-scoped. See `test_agent_model_config_isolation.py` and `test_agent_memory.py`.
 - Never use display name, browser storage or a client-provided team ID as the sole authorization decision.
 
-Whenever team behavior changes, test with at least one account from each company in separate browser profiles.
+Whenever team behavior changes, test owner/admin/member accounts plus an unauthorized test workspace in separate browser profiles.
 
 ## 11. Automatic CRM imports
 
@@ -322,7 +313,7 @@ Environment variables:
 - `GOOGLE_SHEETS_LEADS_CSV_URL`
 - `GOOGLE_SHEETS_CRM_TEAM_ID`
 
-The timer runs every 60 seconds. It must target the original company team only.
+The timer runs every 60 seconds and targets the unified production team.
 
 ### QLabs confirmed-buyers importer
 
@@ -352,42 +343,36 @@ docker exec deepcanvas-app python -m jiuwenclaw.google_sheets_sync
 docker exec deepcanvas-app python -m jiuwenclaw.qlabs_buyers_sync
 ```
 
-The importer must be idempotent. It must preserve user edits, stages and called status when the upstream record already exists. Never solve missing leads by copying one team's full CRM state into the other team.
+The importer must be idempotent. It must preserve user edits, stages and called status when the upstream record already exists. Never solve missing leads by replacing the unified CRM snapshot.
 
 ## 12. RingCentral status and phone assignments
 
 Desired phone assignment:
 
-| Company | User/seat | Extension | Primary number |
+| Workspace | User/seat | Extension | Primary number |
 |---|---|---:|---|
-| Original | Justin | 101 | `(512) 430-1235` |
-| Original | Joshua | 104 | `(512) 559-6335` |
-| New team | Seat 1 | 102 | `(512) 500-2785` |
-| New team | Seat 2 | 103 | `(512) 541-4073` |
+| Joshua + Justin | Justin | 101 | `(512) 430-1235` |
+| Joshua + Justin | Joshua | 104 | `(512) 559-6335` |
+| Joshua + Justin | Terry | 102 | `(512) 500-2785` |
+| Joshua + Justin | Joel | 103 | `(512) 541-4073` |
 
-Each user/extension should authorize separately unless product ownership explicitly chooses a same-company shared owner connection. Do not use one global RingCentral user ID across both companies.
+Each user/extension should authorize separately. Do not replace distinct extension ownership with one global RingCentral user ID.
 
-Current blocker:
+Current verified state:
 
-- Production is `https://deepcanvasai.dev`.
-- The RingCentral client application currently has one registered redirect URI: `https://deepcanvas.app/integrations/ringcentral/callback`.
-- Deep Canvas correctly requests `https://deepcanvasai.dev/integrations/ringcentral/callback`.
-- RingCentral rejects that request with `OAU-109: Redirect URIs do not match`.
-- The old callback domain is a different server and cannot safely complete OAuth for the current database.
+- All four assignment rows are in the unified workspace and correspond to distinct intended extension owners.
+- Terry's extension 102 token was expired during the December 31 investigation; the normal refresh path renewed it and his expected `(512) 500-2785` line became available.
+- The final Terry production check resolved all 2,770 CRM leads and three usable caller IDs. Do not convert that three-line observation into four-line success; check each authorization separately.
+- The earlier Justin/Joshua duplicate-extension row cleanup is complete. Older instructions to remove Joshua's duplicate row are obsolete.
+- A managed assignment is not a usable connection. An expired, revoked, missing, or wrong-extension token must be repaired through the correct user's reconnect flow without deleting the assignment.
 
-Required external correction:
+Required follow-up:
 
-1. Open the RingCentral Developer Console for the client ID stored in production.
-2. Add the exact redirect URI:
-
-   ```text
-   https://deepcanvasai.dev/integrations/ringcentral/callback
-   ```
-
-3. Save and allow RingCentral time to propagate the setting.
-4. Verify the OAuth authorization URL returns the RingCentral login page rather than JSON `OAU-109`.
-5. Reconnect each required extension.
-6. Test caller-ID retrieval, WebPhone provisioning, one outbound call and call disposition.
+1. Verify each of extensions 101–104 maps to one unique immutable RingCentral extension ID and valid authorization.
+2. Test caller-ID retrieval and WebPhone provisioning for each line.
+3. Place one outbound and receive/reject one inbound call per line, starting with one browser tab and one endpoint.
+4. Confirm dispositions and authenticated call audit records.
+5. Review queues, forwarding, ringing order, availability, recording policy, and caller presentation in RingCentral administration.
 
 The callback route is implemented in `jiuwenclaw/app_web.py`. OAuth state/token handling and WebPhone/RingOut behavior are in `jiuwenclaw/communications.py`.
 
@@ -465,63 +450,67 @@ Major themed pages:
 
 Reference screenshots used during development are not all committed. Existing CSS is the authoritative implementation. Before changing shared selectors, test every major page in both themes and at common desktop widths.
 
-The deployed UI build at the time of the production repair referenced:
+The deployed UI build after the December 31 dialer viewport hotfix referenced:
 
 ```text
-assets/index-DUjofpdC.js
-assets/index-CslREMfz.css
-assets/MeetingSupportWorkspace-DadAxBwV.js
-assets/MeetingSupportWorkspace-NO0IRH8Z.css
+assets/index-59dXtk6H.js
+assets/index-ChYppb3N.css
 ```
 
 Asset hashes will change on the next build; these names are included only to identify the handoff deployment.
 
+The phone window defaults to approximately `52rem × 44rem`, is bounded to the browser viewport, uses desktop `resize: both`, leaves the surrounding workspace clickable, retains fullscreen, and switches to a mobile full-viewport layout where manual resize is disabled. The implementation is in `jiuwenclaw/web/src/components/Dialer/index.tsx` and `style.css`.
+
 ## 17. Backups and recovery
 
-`deploy/backup.sh` creates:
+`deploy/backup.sh` is intended to create:
 
 - A runtime archive from `/var/lib/deepcanvas`, excluding logs.
 - A compressed PostgreSQL dump.
 - Fourteen-day local retention.
 
-The server also has a `deepcanvas-backup.timer`. Confirm both the timer and off-server/Hostinger snapshots; a local backup on the same disk is not sufficient disaster recovery.
+As of December 29, the production copy has CRLF line-ending damage and does not produce a trustworthy backup. Repair and restore-test it before relying on it or `deepcanvas-backup.timer`. Confirm off-server/Hostinger snapshots as well; a local backup on the same disk is not sufficient disaster recovery.
 
 Before a risky change:
 
 ```sh
-cd /opt/deepcanvas/app/deploy
-./backup.sh
-docker exec deepcanvas-db pg_dump -U deepcanvas -d deepcanvas > /var/backups/deepcanvas-manual-$(date -u +%Y%m%dT%H%M%SZ).sql
+mkdir -p /var/backups/deepcanvas/<task-and-timestamp>
+docker exec deepcanvas-db pg_dump -U deepcanvas -d deepcanvas -Fc -f /tmp/deepcanvas.dump
+docker cp deepcanvas-db:/tmp/deepcanvas.dump /var/backups/deepcanvas/<task-and-timestamp>/deepcanvas.dump
+docker exec -i deepcanvas-db pg_restore -l < /var/backups/deepcanvas/<task-and-timestamp>/deepcanvas.dump
+tar -C /var/lib/deepcanvas -czf /var/backups/deepcanvas/<task-and-timestamp>/runtime.tar.gz .jiuwenclaw
+cp /opt/deepcanvas/app/deploy/.env.production /var/backups/deepcanvas/<task-and-timestamp>/env.production
+sha256sum /var/backups/deepcanvas/<task-and-timestamp>/*
 ```
 
 Restore testing should be performed on a separate database/container. Never test restore procedures by overwriting production.
 
 ## 18. Pending product work
 
-### Highest-priority pending CRM request
+### Highest-priority pending CRM work
 
-For the **new team** CRM:
+The pipeline deletion bug is fixed and deployed in `ae835fb`; a production synthetic merge confirmed a deleted stage remained absent. Production still contained 108 columns and 31 stage options at verification, so the requested cleanup is not complete.
 
-1. Add a **Created Time** column immediately after **Stage**.
-2. Show the timestamp/date when each lead or buyer was created upstream.
-3. Default-sort leads newest first.
-4. Use stable descending date order with a deterministic tie-breaker.
-5. Preserve user-selected sorting if the UI already supports an explicit override.
-6. Confirm the QLabs importer maps the true upstream creation timestamp rather than the sync/import time.
-7. Ensure the change does not expose or merge original-team leads.
+The approved CRM column catalog named by product ownership is: Name, Lead Name, Company, Email, Phone, Address, Stage, Created Time, Owner, Source, Score, OPM, Sale Value, Next Action, and Last Contact. Treat this as the target catalog, not permission to blindly delete stored values. Before cleanup:
 
-Likely files:
+1. Back up PostgreSQL, runtime feature state, deployed source/frontend, and environment.
+2. Inventory every persisted column key, usage count, non-empty value count, view dependency, import mapping, and agent/tool reference.
+3. Separate display configuration deletion from customer-field deletion.
+4. Preserve all lead data and user edits; obtain explicit approval for any destructive data removal.
+5. Test two authorized members, refresh/logout/login, stale clients, and an unauthorized workspace.
+6. Keep the deployed configuration timestamp/authoritative-merge regression passing.
 
-- `jiuwenclaw/qlabs_buyers_sync.py`
-- `jiuwenclaw/web/src/components/FeatureWorkspace/CrmWorkspace.tsx`
-- `jiuwenclaw/web/src/components/FeatureWorkspace/CrmWorkspace.css`
-- `jiuwenclaw/web/src/stores/crmStore.ts`
-
-Add importer and sorting tests before deployment.
+Likely files: `jiuwenclaw/pi_agent/state.py`, `CrmWorkspace.tsx/.css`, `crmStore.ts`, importer mappings, and `tests/unit_tests/test_crm_configuration_merge.py`.
 
 ### RingCentral
 
-Resolve the redirect URI in section 12, reconnect all required extensions and perform real call tests on both companies.
+Complete distinct authorization and real-call verification for all four extensions as described in section 12. Do not remove a managed assignment merely because its token needs refresh/reconnect.
+
+### Commas Revenue Hub
+
+The local working tree contains the feature shell, encrypted team/environment API-key connections, provider reads, normalized read models, reconciliation, signed webhooks, single-person CRM promotion, frontend workspace/store, additive migration, timer templates, and focused tests. It is intentionally not committed, pushed, migrated, or deployed.
+
+Before continuing, read `docs/COMMAS_REVENUE_HUB_DEVELOPMENT_PLAN.md` and the dated handoff. Immediate remaining Phase 4 work is production-equivalent PostgreSQL transaction proof, bulk promotion with per-record outcomes, and a tenant-safe open-in-CRM action. Do not enable the feature or configure real credentials without explicit approval.
 
 ### Release engineering
 
@@ -626,25 +615,36 @@ Before declaring completion:
 - Run focused backend tests.
 - Add a regression test for bugs involving isolation, persistence or external integrations.
 - Verify light and dark themes for UI work.
-- Verify both team contexts for shared-feature work.
+- Verify owner/admin/member behavior and an unauthorized workspace for shared-feature work.
 - Confirm no secrets are staged.
 - Document migrations and rollback.
 - If deployed, verify health, logs, public assets and the exact user workflow.
 
-## 23. Baseline verification record
+## 23. Latest verification record
 
-Baseline commit:
+December 31 CRM/dialer release commits:
 
 ```text
-45c6caf Establish Deep Canvas production workspace baseline
+ae835fb make CRM configuration deletions durable
+fa83678 redesign phone workspace with live CRM and call data
+61a5e58 keep dialer resizable within viewport
 ```
 
-Verification performed December 9, 2026:
+Verification recorded for that release:
 
-- `npm.cmd run build` — passed.
-- Focused Deep Canvas pytest suite — 25 passed.
-- Staged secret-pattern scan — no matches.
-- Production app health before documentation work — healthy.
-- Google Sheets and QLabs timers — enabled and active.
+- Clean frontend production builds — passed; existing bundle-size warning remained.
+- RingCentral safety/company-isolation suite — 8 passed.
+- `git diff --check` for the dialer changes — passed.
+- Production CRM synthetic configuration merge — deleted stage remained absent.
+- Terry authenticated CRM check — 2,770 leads.
+- Terry expected RingCentral line — present after normal token refresh.
+- Terry usable caller IDs at final check — 3; all 4 assignment rows remained present.
+- Production app — healthy.
+- Public `/health` — `{"ok": true, "service": "deepcanvas-web"}`.
+- Public assets — `assets/index-59dXtk6H.js`, `assets/index-ChYppb3N.css`.
+- ESLint — not run successfully because no configuration is checked in; this is a tooling gap, not a pass.
+- Dependency audit/build output reported unresolved vulnerabilities and an unpinned build path; treat both as controlled security/reproducibility work.
+
+Release backups and rollback anchors are listed in the dated engineering handoff. The December 9 `45c6caf` / 25-test record remains historical and must not be treated as the latest production baseline.
 
 This document should be updated whenever hosting, team membership, integration ownership, deployment mechanics or a high-priority blocker changes.

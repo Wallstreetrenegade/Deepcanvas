@@ -1,11 +1,13 @@
 # Deep Canvas: Project Onboarding, Current State, and Delivery Plan
 
-Last updated: **December 24, 2026 (America/Chicago)**
-Production: **https://deepcanvasai.dev**  
-Repository branch at update: **`main`**  
-Latest local commit at update: **`4b9c3a4` — prefill assigned RingCentral line during OAuth**
+Last updated: **December 31, 2026 (America/Chicago)**
+Production: **https://deepcanvasai.dev**
 
-This is the working onboarding and project-status document for developers, coding agents, QA, and operations staff joining Deep Canvas. Read this document and `DEVELOPER_HANDOFF.md` before changing code or production.
+Repository branch at update: **`main`**
+
+Latest pushed and deployed commit at update: **`61a5e58` — keep dialer resizable within viewport**
+
+This is the working onboarding and project-status document for developers, coding agents, QA, and operations staff joining Deep Canvas. Read this document, `DEVELOPER_HANDOFF.md`, and `docs/DEEP_CANVAS_ENGINEERING_HANDOFF_2026-12-31.md` before changing code or production.
 
 This document intentionally contains no passwords, API keys, OAuth tokens, database passwords, encryption keys, or administrative PINs. Never add secrets to documentation, Git, tickets, chat, screenshots, or logs.
 
@@ -73,54 +75,50 @@ Production currently bind-mounts the built frontend into several runtime paths a
 | Shared feature persistence | `jiuwenclaw/pi_agent/state.py` |
 | Calling and RingCentral | `jiuwenclaw/communications.py` |
 | Google Calendar and Gmail | `jiuwenclaw/google_calendar.py` |
-| Original-team lead import | `jiuwenclaw/google_sheets_sync.py` |
-| Premium-team buyer import | `jiuwenclaw/qlabs_buyers_sync.py` |
+| Google Sheets lead import | `jiuwenclaw/google_sheets_sync.py` |
+| QLabs confirmed-buyer import | `jiuwenclaw/qlabs_buyers_sync.py` |
 | Lead panel reconciliation | `jiuwenclaw/leads_panel_sync.py` |
-| Chat persistence | `jiuwenclaw/slim_chat.py` |
+| Chat persistence | Agent chat: `jiuwenclaw/slim_chat.py`; team/private messaging: `jiuwenclaw/team_up.py` |
 | Agent memory | `jiuwenclaw/agent_memory.py` |
 | Tool governance and audit | `jiuwenclaw/agent_governance.py` |
 | Deployment | `deploy/`, `docker/Dockerfile.render` |
 | Focused tests | `tests/unit_tests/` |
 | Future backend migration | `backend/` and `docs/SLIM_*` |
 
-## 5. Production workspaces and members
+## 5. Production workspace and members
 
-The membership list below was read from production on December 22, 2026. Do not use old screenshots or hard-coded frontend arrays as membership truth.
+The membership list below was last verified directly against production on December 31, 2026. Do not use old screenshots or hard-coded frontend arrays as membership truth.
 
-### Team A: Joshua + Justin
+### Unified workspace: Joshua + Justin
 
 | Field | Value |
 |---|---|
 | Team ID | `team_cf4af23849f84ec5bcae880ee8d1dcc4` |
 | Current name | `Joshua + Justin` |
-| Purpose | Original Kairos / AI Systems sales and CRM workspace |
+| Purpose | Unified AI Systems, Premium Products, and Money Labs operations workspace |
 | Owner | `joshua@digitalarkitects.com` |
-| Member | `boydstransportinc@gmail.com` |
-| Expected visible users | Joshua and Justin only |
-| Primary lead path | Google Sheets and approved manual imports |
-
-Reece and Allie are not current members and must not be restored through seed data, mock data, migration defaults, or stale browser state.
-
-### Team B: Premium Products Online
-
-| Field | Value |
-|---|---|
-| Team ID | `team_fb40c755f1c54ff6a7509ab397789f9e` |
-| Current name | `Premium Products Online` |
-| Purpose | Premium Products / Money Labs buyer operations |
-| Owner | `chris@premiumproducts-online.com` |
+| Admin | `chris@premiumproducts-online.com` |
+| Expected visible users | All ten members listed below |
+| Automatic lead paths | Google Sheets and QLabs confirmed buyers |
 
 Current production members:
 
-- `chris@premiumproducts-online.com` — owner.
+- `joshua@digitalarkitects.com` — owner.
+- `chris@premiumproducts-online.com` — admin.
+- `boydstransportinc@gmail.com` — member.
 - `joelsechrist@gmail.com` — member.
 - `kairostech.ai.labs@gmail.com` — member.
+- `maitemplo@gmail.com` — member.
 - `rstahura@yahoo.com` — member.
 - `taustin9@gmail.com` — member.
 - `traviskballard79@gmail.com` — member.
 - `von@premiumproducts-online.com` — member.
 
-The premium-team automatic source is QLabs confirmed buyers. Do not import the ordinary opt-in feed unless product ownership explicitly changes that rule.
+The former `Premium Products Online` workspace (`team_fb40c755f1c54ff6a7509ab397789f9e`) was transactionally merged into this workspace and removed from production on December 29. Its CRM, Kanban, Storage, Video Meeting, audit history, grants, invitations, and four-line phone pool were preserved. QLabs and Google Sheets now both target the unified team ID. Do not recreate the retired team through seed data, migration defaults, imports, or stale browser state. Reece and Allie are not current members.
+
+The December 29 merge verification recorded 2,755 CRM leads, 108 CRM columns, 454 Kanban calendar items, 23 Storage files, nine members, six feature grants, and four managed phone assignments. On December 31, Mai Templo was provisioned directly into the unified workspace as its tenth member; her real login and single-workspace membership were verified. The account-creation backup is `/var/backups/deepcanvas/account-maitemplo-20261231T181438Z`. The merge rollback bundle remains `/var/backups/deepcanvas/team-merge-20261230T014057Z`, and its database, runtime, environment, and Compose artifacts passed SHA-256 validation.
+
+The Google Sheets importer succeeds against the unified workspace. The QLabs timer is active and targets the unified team, but the upstream admin login currently returns the same `401 Unauthorized` observed before the merge; this is an existing provider-credential problem, not a migration failure. The production copy of `deploy/backup.sh` also has CRLF line-ending damage and must not be trusted until repaired and tested; the merge used independently validated task-specific backups instead.
 
 ## 6. Tenant isolation rules
 
@@ -131,10 +129,10 @@ These are non-negotiable engineering invariants:
 - Team membership and roles are checked on the server.
 - A client-provided team ID is never sufficient authorization.
 - Browser `localStorage` is not authoritative for identity, team access, roles, credentials, or data ownership.
-- A connection owned by Team A must never be returned to Team B.
-- Approved phone-pool exception: the four centrally managed RingCentral lines may be used by authenticated members of Team A and Team B. This exception shares line availability only; OAuth tokens remain server-side, call records remain user-scoped, CRM context remains team-scoped, and no future workspace receives the pool unless it is explicitly added to the backend allowlist.
+- A connection owned by the production workspace must never be returned to an unrelated workspace or user.
+- The four centrally managed RingCentral lines may be used by authenticated members of the unified production workspace. OAuth tokens remain server-side and call records remain user-scoped; no future workspace receives the pool unless explicitly added to the backend allowlist.
 - Imports must use an explicit target team ID.
-- New developers must test each shared feature from at least one account in each team, preferably in separate browser profiles.
+- New developers must test shared features with owner/admin/member accounts and a separate unauthorized test workspace where isolation is relevant.
 
 When adding a new feature, answer these questions before coding:
 
@@ -163,60 +161,49 @@ The following substantial work is present in the recent commit history:
 - CRM dialer WebSocket recovery improved.
 - RingCentral company isolation tests added.
 - Dark settings designs added for Soul, Memory, Activity, and Team.
-- Team A membership corrected to Joshua and Justin only.
-- Multiple lead batches were imported into both teams while retaining the existing CRM columns.
+- The former two production workspaces were consolidated into `Joshua + Justin`; the unified roster now contains ten users.
+- Both CRM datasets were merged by stable record ID while preserving notes, newest edits, QLabs columns, dialer queues, and existing CRM columns.
+- Team Messages was rebuilt around real team/private conversations, backend-authorized attachments and preferences, responsive/fullscreen presentation, and persistent user-specific conversation state.
+- CRM configuration merging now treats an explicitly newer pipeline/column configuration as authoritative so deleted options are not resurrected by an older collaborative snapshot.
+- The phone workspace was redesigned around live providers, authorized caller IDs, CRM contacts, authenticated call history, browser-call controls, transfer/disposition tools, fullscreen, responsive sizing, and real audio-device input metering.
+- The phone viewport hotfix keeps the default window inside the browser, permits desktop resizing, preserves access to the surrounding workspace, and uses a full-viewport layout on mobile.
 
 “Wired” does not mean every catalog integration has a completed third-party OAuth adapter. Marketplace tiles and toggles must distinguish available, configured, connected, and not implemented states honestly.
 
-## 8. Current critical incident: phone system
+## 8. Phone system and December 31 dialer release
 
 ### Approved shared-phone target
 
-As of December 23, 2026, product ownership approved making all four managed RingCentral phone numbers available to both production teams. Local code now supports an explicit `RINGCENTRAL_SHARED_TEAM_IDS` backend allowlist containing Team A and Team B, while preserving the prior isolated behavior for every other workspace. Duplicate per-team line assignments are collapsed before caller IDs are returned.
+All four managed RingCentral phone-number assignment rows belong to the unified `Joshua + Justin` workspace. `RINGCENTRAL_SHARED_TEAM_IDS` contains only that production team ID, while every unrelated workspace remains isolated.
 
-The shared-pool backend and frontend reconnect controls were deployed on December 24 after a verified database/runtime/source/environment/frontend backup. `RINGCENTRAL_SHARED_TEAM_IDS` is active for Team A and Team B, production environment validation passes, and the app is healthy with a passing public health check. Backend smoke checks confirm both teams resolve the same connected lines while an unrelated identity resolves none. The commits have not been pushed remotely.
+The assignment order is Justin/extension 101, Terry/102, Joel/103, and Joshua/104. The company pool does not erase extension ownership: each line must continue using its own immutable RingCentral extension and authorization. Never replace these four owners with one global connection.
 
-A read-only RingCentral account check confirmed that all four direct numbers and extensions remain enabled. All four now have explicit managed-line assignments. Extensions 101 (`+1 512-430-1235`) and 102 (`+1 512-500-2785`) have refreshed working authorizations and are available to both teams. Extension 103 (`+1 512-541-4073`) had an unrecoverably expired refresh token, and extension 104 (`+1 512-559-6335`) had never held a distinct authorization; both remain hidden from the usable caller-ID list until reconnected. Deep Canvas now keeps a managed pool's `Connect my line` action available and pre-fills OAuth with the assigned direct number so shared contact email addresses do not select extension 101 accidentally.
+A December 31 Terry Austin investigation verified that his authenticated backend scope resolves the unified team and all 2,770 CRM leads. His extension 102 authorization was expired, but the normal refresh path renewed it successfully; his assigned `(512) 500-2785` line was available afterward. This was not fixed with a Terry-specific bypass. The production smoke check returned three currently usable caller IDs, while all four assignment rows remained present. A managed assignment is not proof of a usable caller ID: expired, revoked, missing, or wrongly owned authorizations must be repaired through the correct extension's reconnect flow.
 
-Reported symptoms:
+The original duplicate-extension incident involved Joshua and Justin both storing RingCentral extension ID `2717784027`. The reliability patch and December 24 cleanup removed only the duplicate Joshua authorization, retained Justin's valid extension, added duplicate-extension protection, preferred direct-extension caller ID, and made invalid refresh handling fail closed into reconnect. Do not repeat the obsolete duplicate-row cleanup steps from older notes.
 
-- Calls announce that they are being recorded.
-- Calls appear to join, merge, or leak across lines.
-- Rejected calls ring repeatedly.
-- Incoming identity sometimes displays the company name instead of the caller.
-- Some lines report invalid tokens while others work.
+The December 31 phone release is on `origin/main` and production:
 
-### Confirmed application-side finding
+- `fa83678` / tag `crm-dialer-20261231-1` — live phone-workspace redesign.
+- `61a5e58` / tag `crm-dialer-20261231-2` — viewport-safe resizable hotfix.
+- Current public assets at verification: `assets/index-59dXtk6H.js` and `assets/index-ChYppb3N.css`.
+- Production app health and the public `/health` endpoint passed after deployment.
 
-Production contained two Deep Canvas users connected to the same immutable RingCentral extension ID and the same direct number:
+Implemented, live behavior includes provider/caller-ID selection, browser dialing, mute, RingCentral hold, blind/warm transfer, teammate transfer, power dialing, disposition, tenant-scoped CRM contact search/add, authenticated per-user Deep Canvas call history, filters, fullscreen, responsive sizing, audio-device selection, and a real microphone meter.
 
-- Justin's Deep Canvas account.
-- Joshua's Deep Canvas account.
-- RingCentral extension ID: `2717784027`.
-- Stored extension name: `Justin Arden Boyd`.
-- Stored number: `+1 512-430-1235`.
+Limitations are displayed honestly:
 
-Competing WebPhone registrations for the same extension can cause confusing call presentation and state collisions. Commit `32dd87a` adds:
+- Recent calls are authenticated Deep Canvas `communications_calls`, not a complete provider-side inbound history.
+- Voicemail and recordings show unavailable states because the current RingCentral grant does not authorize those APIs; no fake counts or records are shown.
+- Automatic recording announcements, queue routing, repeat-offer behavior, and caller presentation may be controlled in RingCentral administration and still require real multi-line testing.
 
-- Duplicate extension protection during RingCentral OAuth connection.
-- Direct-extension caller-ID preference instead of defaulting to the company main number.
-- Controlled invalid/revoked refresh-token handling so the UI asks for one reconnection instead of oscillating indefinitely.
-- Focused regression tests.
+Remaining phone work:
 
-The original backend reliability patch was copied to production and the app container restarted on December 22, 2026. After the December 24 backup, the duplicate Joshua authorization was removed successfully and production was verified healthy. The shared pool is active with extensions 101 and 102; extensions 103 and 104 require their exact RingCentral users to complete OAuth before all four can be used.
-
-### Required phone follow-up
-
-1. Back up or quarantine Joshua's duplicate RingCentral connection row.
-2. Remove only Joshua's duplicate connection, leaving Justin's valid extension connected.
-3. Reconnect Joshua using Joshua's own RingCentral extension and number.
-4. Verify every Deep Canvas user maps to a unique RingCentral immutable extension ID.
-5. Test one incoming and one outgoing call per line.
-6. Reject an inbound call and verify it does not re-offer indefinitely.
-7. Test with only one Deep Canvas tab and one RingCentral desktop/mobile endpoint first; then add endpoints one at a time.
-8. Review RingCentral call queues, shared lines, forwarding targets, simultaneous/sequential ringing, agent availability, and queue refusal behavior.
-9. Review RingCentral Automatic Call Recording and Smart ACR notification settings. The spoken recording disclosure is controlled by RingCentral account/site/user policy; Deep Canvas does not currently call a recording API.
-10. Verify inbound caller presentation and queue-name display settings in RingCentral. Queue calls can intentionally present a queue/company name; direct calls should preserve the caller's identity.
+1. Verify all four exact extensions have distinct, valid authorizations and appear as usable caller IDs.
+2. Make one inbound and outbound test call per line with only one Deep Canvas tab/endpoint initially.
+3. Reject an inbound call and verify it does not re-offer indefinitely.
+4. Review queues, shared lines, forwarding, ringing order, availability, Automatic Call Recording/Smart ACR, and caller presentation in the RingCentral console.
+5. Add provider-authorized voicemail/recording retrieval only after the required scopes and data-retention rules are approved.
 
 Do not disable legally required recording notices without account-owner and legal approval. Recording consent requirements vary by jurisdiction.
 
@@ -231,6 +218,17 @@ CRM is shared per authorized team. It must preserve:
 - Created date when supplied.
 - Stage, called status, notes, dispositions, and user edits.
 - Idempotency across re-imports.
+
+Current verified production state on December 31:
+
+- The unified workspace contains 2,770 leads.
+- Terry Austin's authenticated backend request returns all 2,770 leads; a missing-leads report should first be checked for stale personal filters/browser state and a fresh sign-in, not repaired by copying CRM data.
+- `c2b52a3` resets stale personal CRM view state that could hide valid leads.
+- `ae835fb` makes an explicitly newer CRM configuration authoritative, preventing deleted pipeline options from reappearing through an older collaborative snapshot.
+- A production synthetic merge check confirmed a deleted stage stayed absent.
+- Production still reported 108 CRM columns and 31 stage options during verification. Historical catalog cleanup is not complete and must be handled as a reviewed, backed-up data operation; do not guess which persisted fields may contain customer data.
+
+The product-approved column catalog currently named for cleanup is: Name, Lead Name, Company, Email, Phone, Address, Stage, Created Time, Owner, Source, Score, OPM, Sale Value, Next Action, and Last Contact. This list describes the approved catalog, not a claim that production has already been destructively reduced to it.
 
 Known historical issues that require regression coverage:
 
@@ -293,6 +291,14 @@ Remaining work:
 - Add connection test, last-tested timestamp, reconnect state, and scoped disconnect.
 - Encrypt credentials at rest and never return secrets to the browser.
 
+### Commas Revenue Hub (local only; not deployed)
+
+The gated Commas workspace now has encrypted team/environment API-key connections, tenant-scoped read models, reconciliation, signed webhook intake, and a first single-person CRM promotion flow. Promotion requires backend write authorization and explicit preview/confirmation; it matches normalized email before phone, refuses ambiguous or identity-conflicted records, preserves existing CRM fields when linking, and records an idempotent team-scoped link and safe audit event. Commas people remain separate from CRM unless a user deliberately promotes them.
+
+Current verification: 40 focused Commas backend tests pass, including cross-workspace denial and concurrent replay, and frontend production builds pass with the Commas flag both disabled and enabled.
+
+Remaining before Phase 4 is complete: prove the transaction path against production-equivalent PostgreSQL, add bulk promotion with per-record outcomes, and add a tenant-safe open-in-CRM action. The additive Commas migration has not been applied, no Commas commit has been created or pushed, and nothing in this integration has been deployed.
+
 ### Models and API Keys
 
 Provider and model settings are persisted and drive runtime model selection. Remaining work includes broader provider adapter validation, clearer capability compatibility, usage/cost reporting, and rotation workflows.
@@ -312,6 +318,12 @@ Activity displays governance/audit records and filtering. Continue replacing syn
 ### Team
 
 Team handles members, invitations, roles, groups, and workspace settings. Complete the standard SaaS lifecycle: invite, accept, expire, resend, revoke, role change, remove member, transfer ownership, and leave workspace.
+
+### Team Messages (deployed December 31, 2026)
+
+The compact team-chat popup has been rebuilt and deployed as a full collaboration workspace. It uses real team membership and private teammate connections, preserves the existing authorized edit/delete paths, and adds server-authorized team/private attachments, persistent per-user notification/pin/archive/read preferences, personal clear-history cursors, conversation search, member details, responsive fullscreen behavior, and handoffs to the existing Video Meeting and phone dialer features. Attachment downloads re-check current team/private-conversation access on the backend; clearing a conversation no longer deletes another member's history.
+
+Release `4e92280` (`team-chat-20261231-1`) is deployed to production. The PostgreSQL-compatible additive chat tables were created successfully, the public hashed assets were verified, the unified workspace owner can resolve the real team and conversation summaries, and a production user outside the workspace is denied backend access. The pre-release database/runtime/source/environment bundle is `/var/backups/deepcanvas/team-chat-20261231T191335Z`, and the prior image is retained as `deepcanvas-office:pre-team-chat-20261231T191335Z`. Focused team-chat authorization and attachment regressions pass, as does the production frontend build. Manual multi-user visual review remains appropriate for desktop/mobile and light/dark presentation.
 
 ## 12. Meta Pixel Purchase tracking
 
@@ -349,7 +361,7 @@ For tests that try to write logs under the Windows user profile, point `USERPROF
 
 Required test dimensions:
 
-- Team A versus Team B.
+- Unified production workspace versus an unauthorized test workspace.
 - Owner versus member.
 - Light versus dark theme.
 - Desktop versus constrained viewport.
@@ -358,6 +370,13 @@ Required test dimensions:
 - Duplicate/replayed webhook or API response.
 - Permission denied through direct backend call, not only hidden UI.
 - Production-equivalent PostgreSQL for migrations and team scoping.
+
+Known tooling/release debt:
+
+- `npm run lint` is defined and ESLint packages are installed, but no ESLint configuration file is checked in; lint currently fails before analyzing source.
+- Frontend builds pass but report the existing bundle-size warning.
+- The latest Docker build reported dependency vulnerabilities that need a controlled audit; do not run a forced automatic upgrade against production dependencies.
+- The image build pulls unpinned upstream/dependency content, which weakens reproducibility and must be removed from the release path.
 
 ## 14. Deployment and release discipline
 
@@ -379,7 +398,7 @@ Before production:
 5. Back up the database and runtime data.
 6. Deploy reproducibly.
 7. Wait for container health.
-8. Run the exact user workflow in both teams.
+8. Run the exact user workflow with owner/admin/member accounts and verify unauthorized workspace isolation.
 9. Record rollback instructions.
 
 Production source is not currently a clean Git checkout. The long-term fix is an artifact or tagged-checkout release pipeline with CI, migrations, backups, smoke tests, and rollback.
@@ -388,9 +407,10 @@ Production source is not currently a clean Git checkout. The long-term fix is an
 
 ### P0 — immediate reliability and security
 
-- Finish RingCentral duplicate-line cleanup and real-call verification.
+- Complete distinct authorization and real-call verification for all four managed RingCentral extensions.
 - Audit RingCentral recording, queue routing, repeat-offer, caller presentation, and forwarding settings.
 - Fix every invalid/revoked phone token through an explicit reconnect workflow.
+- Complete the backed-up CRM column/pipeline catalog cleanup without deleting live customer values, and verify deleted configuration stays deleted for two authorized members.
 - Verify Google Calendar/Gmail connections from Chappie tool execution.
 - Validate CRM note persistence and visibility for Justin and Joshua.
 - Add canonical CRM concurrency and deduplication protections.
@@ -456,9 +476,12 @@ A feature is not done because it matches a screenshot. It is done when:
 
 ## 18. Known documentation drift to avoid
 
-- Old materials may call Team A `Joshua + Justin + Reece`; production now calls it `Joshua + Justin` and contains only Joshua and Justin.
+- Old materials may describe separate `Joshua + Justin` and `Premium Products Online` teams. Production now has one unified `Joshua + Justin` workspace with ten members; the Premium team ID is retired.
 - Old materials may list Allie or Reece as active. They are not current members.
 - Old materials may claim there are no RingCentral rows. Production currently has several, including the duplicate extension incident described above.
+- Old materials may describe the duplicate Justin/Joshua extension as still awaiting row cleanup. That cleanup is complete; the current task is distinct authorization and real-call verification for all four assigned extensions.
+- A managed phone assignment is not the same as a connected/usable caller ID. Check authorization status rather than deleting an assignment.
+- Commas source, migrations, tests, and UI are local-only until explicitly committed, pushed, migrated, and deployed.
 - Old screenshots contain illustrative counts and members. Never treat screenshot content as database truth.
 - The inherited root `README.md` still contains upstream JiuwenClaw material. Use the Deep Canvas documents linked at its top for product work.
 
