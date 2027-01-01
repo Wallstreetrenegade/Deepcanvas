@@ -4,7 +4,7 @@
 
 Last verified: **December 31, 2026 (America/Chicago)**
 
-Latest deployed application release baseline: **`6b833a2` — quote team calendar config for compose**
+Latest deployed application release baseline: **`636c2b7` — add per-calendar view filters**
 
 Production application: **https://deepcanvasai.dev**
 
@@ -399,6 +399,8 @@ Important environment keys:
 Never expose Google refresh tokens to the browser. Email sending and destructive calendar actions must remain confirmation-gated and user-scoped.
 
 January 1, 2027 production state: release `team-calendar-20270101-2` is active. All ten unified-workspace members resolve the permanent `support@kairostechnologylabs.com` calendar and cannot remove it individually; an outside workspace is denied and the cross-user Gmail leakage check returned zero. `support@theaielite.com` is configured but has zero OAuth grants, so it will not appear until an owner authorizes that account once. Backup and rollback assets are under `/var/backups/deepcanvas/team-calendar-20270101T161339Z`, with the prior image retained as `deepcanvas-office:pre-team-calendar-20270101T161339Z`.
+
+The follow-up release `calendar-views-20270101-1` is also active. Users can show All calendars, Deep Canvas-only items, or one authorized Google calendar; the last choice is browser-persisted per authenticated user and invalid disconnected selections fall back safely. Public assets are `index-0P75Wnap.js` and `index-W2PTbgzI.css`. The frontend-only rollback bundle is `/var/backups/deepcanvas/calendar-views-20270101T164345Z`; restoring its `deployed-frontend.tar.gz` does not require a database rollback.
 
 ## 14. Chappie chat, history and memory
 
