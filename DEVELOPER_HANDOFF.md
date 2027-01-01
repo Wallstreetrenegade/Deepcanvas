@@ -4,7 +4,7 @@
 
 Last verified: **December 31, 2026 (America/Chicago)**
 
-Latest pushed and deployed baseline: **`61a5e58` — keep dialer resizable within viewport**
+Latest deployed application release baseline: **`6b833a2` — quote team calendar config for compose**
 
 Production application: **https://deepcanvasai.dev**
 
@@ -394,8 +394,11 @@ Important environment keys:
 - `GOOGLE_CALENDAR_CLIENT_SECRET`
 - `GOOGLE_CALENDAR_REDIRECT_URI`
 - `GOOGLE_CALENDAR_TOKEN_ENCRYPTION_KEY`
+- `GOOGLE_TEAM_SHARED_CALENDARS_JSON` — Compose-safe, single-quoted JSON mapping exact team IDs to approved calendar-account emails. This shares Calendar capability only; it must never make another user's Gmail grant available.
 
 Never expose Google refresh tokens to the browser. Email sending and destructive calendar actions must remain confirmation-gated and user-scoped.
+
+January 1, 2027 production state: release `team-calendar-20270101-2` is active. All ten unified-workspace members resolve the permanent `support@kairostechnologylabs.com` calendar and cannot remove it individually; an outside workspace is denied and the cross-user Gmail leakage check returned zero. `support@theaielite.com` is configured but has zero OAuth grants, so it will not appear until an owner authorizes that account once. Backup and rollback assets are under `/var/backups/deepcanvas/team-calendar-20270101T161339Z`, with the prior image retained as `deepcanvas-office:pre-team-calendar-20270101T161339Z`.
 
 ## 14. Chappie chat, history and memory
 

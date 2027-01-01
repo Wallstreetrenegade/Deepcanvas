@@ -5,7 +5,7 @@ Production: **https://deepcanvasai.dev**
 
 Repository branch at update: **`main`**
 
-Latest pushed and deployed commit at update: **`61a5e58` — keep dialer resizable within viewport**
+Latest deployed application release commit at update: **`6b833a2` — quote team calendar config for compose**
 
 This is the working onboarding and project-status document for developers, coding agents, QA, and operations staff joining Deep Canvas. Read this document, `DEVELOPER_HANDOFF.md`, and `docs/DEEP_CANVAS_ENGINEERING_HANDOFF_2026-12-31.md` before changing code or production.
 
@@ -262,6 +262,8 @@ For every tool invocation:
 - Return a clear reconnect or permission message when blocked.
 
 Google Workspace has previously shown a state where the UI said connected but agent calendar changes returned “Connect Google Calendar first.” This indicates connection ownership/capability resolution must be tested end to end, not only at the Connections page.
+
+On January 1, 2027, release `team-calendar-20270101-2` was deployed. Personal Google connections now expose a persistent Remove action, while explicitly configured permanent team calendars are resolved on the backend from exact team membership and cannot be removed by an individual member. `support@kairostechnologylabs.com` is available to all ten members of `Joshua + Justin`; production verification confirmed all ten members resolve it, an outside workspace resolves none, and Gmail grants remain visible only to their actual OAuth owners. `support@theaielite.com` is in the permanent allowlist but has no production OAuth grant yet, so an owner must authorize it once through Add Google account before it becomes available. The validated rollback bundle is `/var/backups/deepcanvas/team-calendar-20270101T161339Z`.
 
 Email goals include reading, searching, drafting, sending, and replying with real Gmail/Outlook connections. Full access still remains subject to OAuth scopes, tenant policy, user permissions, confirmations, and safety controls.
 
