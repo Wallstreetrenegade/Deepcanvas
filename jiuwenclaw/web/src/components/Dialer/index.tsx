@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   ArrowRightLeft,
   Check,
@@ -230,6 +231,8 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     [fullscreen, setFullscreen] = useState(false),
     [settingsOpen, setSettingsOpen] = useState(false),
     [contactSearch, setContactSearch] = useState("");
+  const [phonePosition, setPhonePosition] = useState<{ left: number; top: number } | null>(null),
+    [phoneDragOffset, setPhoneDragOffset] = useState<{ x: number; y: number } | null>(null);
   const [addContactOpen, setAddContactOpen] = useState(false),
     [newContactName, setNewContactName] = useState(""),
     [newContactEmail, setNewContactEmail] = useState("");
@@ -295,7 +298,38 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     powerDialerResultReportedRef = useRef(false),
     ringbackRef = useRef<{ context: AudioContext; timer: number } | null>(null),
     stateRequestRef = useRef<Promise<CommunicationsState> | null>(null),
-    activeAuthUserRef = useRef(currentAuthUserId());
+    activeAuthUserRef = useRef(currentAuthUserId()),
+    phonePanelRef = useRef<HTMLElement | null>(null);
+
+  const clampPhonePosition = (left: number, top: number) => {
+    const rect = phonePanelRef.current?.getBoundingClientRect();
+    if (!rect) return { left, top };
+    const edge = 8;
+    return {
+      left: Math.min(Math.max(edge, left), Math.max(edge, window.innerWidth - rect.width - edge)),
+      top: Math.min(Math.max(edge, top), Math.max(edge, window.innerHeight - rect.height - edge)),
+    };
+  };
+
+  const startPhoneDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (fullscreen || event.button !== 0 || (event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+    const rect = phonePanelRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setPhonePosition({ left: rect.left, top: rect.top });
+    setPhoneDragOffset({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+  };
+
+  const movePhone = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!phoneDragOffset) return;
+    setPhonePosition(clampPhonePosition(event.clientX - phoneDragOffset.x, event.clientY - phoneDragOffset.y));
+  };
+
+  const stopPhoneDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    setPhoneDragOffset(null);
+  };
 
   const contactsByPhone = useMemo(() => {
     const result = new Map<string, CrmLead>();
@@ -706,6 +740,21 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     });
     call.on("disposed", () => void handleTerminal("disconnected"));
   };
+
+  useEffect(() => {
+    if (!open || fullscreen || !phonePosition) return;
+    const keepPhoneInViewport = () => {
+      const rect = phonePanelRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const edge = 8;
+      setPhonePosition((current) => current ? {
+        left: Math.min(Math.max(edge, current.left), Math.max(edge, window.innerWidth - rect.width - edge)),
+        top: Math.min(Math.max(edge, current.top), Math.max(edge, window.innerHeight - rect.height - edge)),
+      } : current);
+    };
+    window.addEventListener("resize", keepPhoneInViewport);
+    return () => window.removeEventListener("resize", keepPhoneInViewport);
+  }, [fullscreen, open, phonePosition]);
 
   useEffect(() => {
     const handle = (event: Event) => {
@@ -1493,17 +1542,32 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     setLead({});
     setError("");
     setFullscreen(false);
+    setPhonePosition(null);
+    setPhoneDragOffset(null);
     setSettingsOpen(false);
     setAddContactOpen(false);
   };
 
   const phonePanel = open ? (
     <div className="dc-phone__backdrop" role="presentation">
-      <aside className={`dc-phone ${fullscreen ? "is-fullscreen" : ""}`} role="dialog" aria-modal="true" aria-label="Deep Canvas Phone">
-        <header className="dc-phone__header">
+      <aside
+        ref={phonePanelRef}
+        className={`dc-phone ${fullscreen ? "is-fullscreen" : ""} ${phonePosition && !fullscreen ? "is-positioned" : ""} ${phoneDragOffset ? "is-dragging" : ""}`}
+        role="dialog"
+        aria-label="Deep Canvas Phone"
+        style={phonePosition && !fullscreen ? { left: phonePosition.left, top: phonePosition.top } : undefined}
+      >
+        <header
+          className="dc-phone__header"
+          title={fullscreen ? undefined : "Drag to move phone"}
+          onPointerDown={fullscreen ? undefined : startPhoneDrag}
+          onPointerMove={fullscreen ? undefined : movePhone}
+          onPointerUp={fullscreen ? undefined : stopPhoneDrag}
+          onPointerCancel={fullscreen ? undefined : stopPhoneDrag}
+        >
           <span className="dc-phone__brand-icon"><Phone size={30} /></span>
           <div><strong>Deep Canvas Phone</strong><span>Place a call, manage lines, and view recent activity.</span></div>
-          <button type="button" onClick={() => setFullscreen((value) => !value)} aria-label={fullscreen ? "Exit full screen" : "Full screen"}>{fullscreen ? <Minimize2 /> : <Maximize2 />}</button>
+          <button type="button" onClick={() => { setFullscreen((value) => !value); setPhonePosition(null); setPhoneDragOffset(null); }} aria-label={fullscreen ? "Exit full screen" : "Full screen"}>{fullscreen ? <Minimize2 /> : <Maximize2 />}</button>
           <button type="button" onClick={close} disabled={Boolean(callRef.current || ringCentralCallRef.current || incomingCall || aircallCallActive)} aria-label="Close phone"><X /></button>
         </header>
         <audio ref={audioRef} autoPlay playsInline />
