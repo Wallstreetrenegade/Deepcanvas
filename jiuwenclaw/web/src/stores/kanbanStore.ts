@@ -74,6 +74,9 @@ export interface KanbanCalendarItem {
   location: string;
   googleEventId: string | null;
   googleHtmlLink: string | null;
+  googleConnectionId?: string | null;
+  googleAccountEmail?: string;
+  googleSharedCalendar?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -111,6 +114,9 @@ export interface CreateCalendarItemInput {
   location?: string;
   googleEventId?: string | null;
   googleHtmlLink?: string | null;
+  googleConnectionId?: string | null;
+  googleAccountEmail?: string;
+  googleSharedCalendar?: boolean;
 }
 
 interface CreateEntryInput {
@@ -927,6 +933,9 @@ export const useKanbanStore = create<KanbanState>((set) => ({
       location: input.location?.trim() ?? '',
       googleEventId: input.googleEventId ?? null,
       googleHtmlLink: input.googleHtmlLink ?? null,
+      googleConnectionId: input.googleConnectionId ?? null,
+      googleAccountEmail: input.googleAccountEmail ?? '',
+      googleSharedCalendar: input.googleSharedCalendar ?? false,
       createdAt: now,
       updatedAt: now,
     };

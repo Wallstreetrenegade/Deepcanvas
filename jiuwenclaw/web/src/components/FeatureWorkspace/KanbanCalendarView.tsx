@@ -5,6 +5,7 @@ import {
   type CalendarItemKind,
   type KanbanCalendarItem,
 } from '../../stores/kanbanStore';
+import { authenticatedStorageKey } from '../../utils/authStorage';
 
 interface GoogleCalendarState {
   configured: boolean;
@@ -27,6 +28,16 @@ interface CalendarDraft {
   allDay: boolean;
   location: string;
 }
+
+interface CalendarViewOption {
+  key: string;
+  label: string;
+  detail: string;
+  connectionId: string;
+  kind: 'all' | 'deepcanvas' | 'team' | 'personal';
+}
+
+const CALENDAR_VIEW_STORAGE_KEY = 'deepcanvas_calendar_view';
 
 function authToken(): string {
   try {
@@ -90,9 +101,17 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [draft, setDraft] = useState<CalendarDraft | null>(null);
   const [google, setGoogle] = useState<GoogleCalendarState>({ configured: false, connected: false });
+  const [googleStateLoaded, setGoogleStateLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [disconnecting, setDisconnecting] = useState('');
   const [message, setMessage] = useState('');
+  const [calendarView, setCalendarView] = useState(() => {
+    try {
+      return window.localStorage.getItem(authenticatedStorageKey(CALENDAR_VIEW_STORAGE_KEY)) || 'all';
+    } catch {
+      return 'all';
+    }
+  });
   const calendarConnected = google.calendarConnected ?? google.connected;
   const sharedCalendarEmails = useMemo(
     () => new Set((google.sharedCalendars || []).map((account) => account.email.toLowerCase())),
@@ -102,6 +121,45 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
     () => (google.accounts || []).filter((account) => !sharedCalendarEmails.has(account.email.toLowerCase())),
     [google.accounts, sharedCalendarEmails],
   );
+  const calendarViewOptions = useMemo<CalendarViewOption[]>(() => {
+    const options: CalendarViewOption[] = [
+      { key: 'all', label: 'All calendars', detail: 'Deep Canvas and every connected Google calendar', connectionId: '', kind: 'all' },
+      { key: 'deepcanvas', label: 'Deep Canvas', detail: 'Tasks and events created in this workspace', connectionId: '', kind: 'deepcanvas' },
+    ];
+    const googleOptions = new Map<string, CalendarViewOption>();
+    for (const account of google.sharedCalendars || []) {
+      googleOptions.set(account.id, {
+        key: `google:${account.id}`,
+        label: account.email || 'Google Calendar',
+        detail: `${account.teamName} team calendar`,
+        connectionId: account.id,
+        kind: 'team',
+      });
+    }
+    for (const account of google.accounts || []) {
+      if (googleOptions.has(account.id)) continue;
+      googleOptions.set(account.id, {
+        key: `google:${account.id}`,
+        label: account.email || 'Google Calendar',
+        detail: account.canDisconnect === false ? 'Team-managed Google calendar' : 'Personal Google calendar',
+        connectionId: account.id,
+        kind: account.canDisconnect === false ? 'team' : 'personal',
+      });
+    }
+    return [...options, ...googleOptions.values()];
+  }, [google.accounts, google.sharedCalendars]);
+
+  useEffect(() => {
+    if (googleStateLoaded && !calendarViewOptions.some((option) => option.key === calendarView)) setCalendarView('all');
+  }, [calendarView, calendarViewOptions, googleStateLoaded]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(authenticatedStorageKey(CALENDAR_VIEW_STORAGE_KEY), calendarView);
+    } catch {
+      // View persistence is optional; filtering still works for this session.
+    }
+  }, [calendarView]);
 
   const loadGoogleState = async () => {
     try {
@@ -109,6 +167,8 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
       setGoogle(state);
     } catch {
       setGoogle({ configured: false, connected: false });
+    } finally {
+      setGoogleStateLoaded(true);
     }
   };
 
@@ -140,10 +200,21 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
     });
   }, [month]);
 
-  const itemsByDate = useMemo(() => items.reduce<Record<string, KanbanCalendarItem[]>>((map, item) => {
+  const visibleItems = useMemo(() => {
+    if (calendarView === 'all') return items;
+    if (calendarView === 'deepcanvas') return items.filter((item) => !item.googleEventId);
+    const selected = calendarViewOptions.find((option) => option.key === calendarView);
+    if (!selected?.connectionId) return items;
+    return items.filter((item) => (
+      item.googleConnectionId === selected.connectionId
+      || Boolean(item.googleEventId?.startsWith(`${selected.connectionId}:`))
+    ));
+  }, [calendarView, calendarViewOptions, items]);
+
+  const itemsByDate = useMemo(() => visibleItems.reduce<Record<string, KanbanCalendarItem[]>>((map, item) => {
     (map[item.date] ||= []).push(item);
     return map;
-  }, {}), [items]);
+  }, {}), [visibleItems]);
 
   const connectGoogle = async () => {
     setMessage('');
@@ -208,7 +279,7 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
       const created = addItem(draft);
       if (created && calendarConnected) {
         try {
-          const googleEvent = await webRequest<{ googleEventId: string; googleHtmlLink: string }>('calendar.google.create', { ...draft, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, { timeoutMs: 30000 });
+          const googleEvent = await webRequest<Pick<KanbanCalendarItem, 'googleEventId' | 'googleHtmlLink' | 'googleConnectionId' | 'googleAccountEmail' | 'googleSharedCalendar'>>('calendar.google.create', { ...draft, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, { timeoutMs: 30000 });
           updateItem(created.id, googleEvent);
           setMessage('Saved in Deep Canvas and Google Calendar.');
         } catch (error) {
@@ -245,6 +316,28 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
       </div>
 
       {message ? <div className="feature-kanban__calendar-message">{message}</div> : null}
+      <div className="feature-kanban__calendar-view-panel" aria-label="Choose calendars to display">
+        <div className="feature-kanban__calendar-view-heading">
+          <span><strong>Calendar view</strong><small>Choose all calendars or show only one.</small></span>
+          <b>{visibleItems.length} visible item{visibleItems.length === 1 ? '' : 's'}</b>
+        </div>
+        <div className="feature-kanban__calendar-view-options" role="radiogroup" aria-label="Calendar view">
+          {calendarViewOptions.map((option) => (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={calendarView === option.key}
+              className={`feature-kanban__calendar-view-option is-${option.kind}${calendarView === option.key ? ' is-selected' : ''}`}
+              key={option.key}
+              onClick={() => setCalendarView(option.key)}
+            >
+              <span className="feature-kanban__calendar-view-check" aria-hidden="true">{calendarView === option.key ? '✓' : ''}</span>
+              <span><strong>{option.label}</strong><small>{option.detail}</small></span>
+              {option.kind === 'team' ? <b>Team</b> : option.kind === 'personal' ? <b>Personal</b> : null}
+            </button>
+          ))}
+        </div>
+      </div>
       {calendarConnected ? <div className="feature-kanban__connections" aria-label="Connected Google calendars">
         {(google.sharedCalendars || []).map((account) => <div className="feature-kanban__connection" key={`shared-${account.teamId}-${account.id}`}>
           <span><strong>{account.email}</strong><small>{account.teamName} team calendar · Available to every team member</small></span>

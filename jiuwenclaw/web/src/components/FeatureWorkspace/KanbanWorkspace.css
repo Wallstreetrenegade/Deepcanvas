@@ -746,6 +746,23 @@
 .feature-kanban__calendar-toolbar { justify-content: space-between; margin-bottom: 0.65rem; }
 .feature-kanban__calendar-actions { flex-wrap: wrap; justify-content: flex-end; }
 .feature-kanban__calendar-message { color: var(--muted); font-size: 0.73rem; margin: 0 0 0.55rem; }
+.feature-kanban__calendar-view-panel { display: grid; gap: .48rem; margin: 0 0 .7rem; padding: .65rem; border: 1px solid var(--border); border-radius: .72rem; background: color-mix(in oklab, var(--panel) 84%, transparent); }
+.feature-kanban__calendar-view-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.feature-kanban__calendar-view-heading > span { display: grid; gap: .08rem; }
+.feature-kanban__calendar-view-heading strong { color: var(--text-strong); font-size: .75rem; }
+.feature-kanban__calendar-view-heading small { color: var(--muted); font-size: .64rem; }
+.feature-kanban__calendar-view-heading > b { color: var(--muted); font-size: .64rem; white-space: nowrap; }
+.feature-kanban__calendar-view-options { display: flex; flex-wrap: wrap; gap: .42rem; }
+.feature-kanban__calendar-view-option { display: flex; align-items: center; gap: .45rem; min-width: min(13.5rem, 100%); padding: .46rem .56rem; border: 1px solid var(--border); border-radius: .58rem; background: var(--card); color: var(--text); cursor: pointer; text-align: left; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease; }
+.feature-kanban__calendar-view-option:hover { border-color: color-mix(in oklab, #3b82f6 60%, var(--border)); }
+.feature-kanban__calendar-view-option.is-selected { border-color: #3b82f6; background: color-mix(in oklab, #3b82f6 13%, var(--card)); box-shadow: 0 0 0 1px color-mix(in oklab, #3b82f6 38%, transparent); }
+.feature-kanban__calendar-view-option > span:nth-child(2) { display: grid; min-width: 0; gap: .05rem; }
+.feature-kanban__calendar-view-option strong, .feature-kanban__calendar-view-option small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.feature-kanban__calendar-view-option strong { color: var(--text-strong); font-size: .7rem; }
+.feature-kanban__calendar-view-option small { color: var(--muted); font-size: .59rem; }
+.feature-kanban__calendar-view-option > b { margin-left: auto; color: #60a5fa; font-size: .57rem; text-transform: uppercase; }
+.feature-kanban__calendar-view-check { display: grid; flex: 0 0 1rem; width: 1rem; height: 1rem; place-items: center; border: 1px solid color-mix(in oklab, var(--muted) 70%, transparent); border-radius: 50%; color: #fff; font-size: .68rem; font-weight: 900; }
+.feature-kanban__calendar-view-option.is-selected .feature-kanban__calendar-view-check { border-color: #2563eb; background: #2563eb; }
 .feature-kanban__connections { display: flex; flex-wrap: wrap; gap: .45rem; margin: 0 0 .65rem; }
 .feature-kanban__connection { display: flex; align-items: center; gap: .65rem; min-width: min(19rem, 100%); padding: .48rem .58rem; border: 1px solid var(--border); border-radius: .55rem; background: color-mix(in oklab, var(--card) 88%, black); }
 .feature-kanban__connection > span { min-width: 0; display: grid; gap: .08rem; }
@@ -966,6 +983,21 @@
 :root[data-theme="light"] .feature-kanban__connection {
   border-color: #cbd5e1;
   background: #ffffff;
+}
+
+:root[data-theme="light"] .feature-kanban__calendar-view-panel {
+  border-color: #cbd5e1;
+  background: #f8fbff;
+}
+
+:root[data-theme="light"] .feature-kanban__calendar-view-option {
+  border-color: #cbd5e1;
+  background: #ffffff;
+}
+
+:root[data-theme="light"] .feature-kanban__calendar-view-option.is-selected {
+  border-color: #2563eb;
+  background: #e8f1ff;
 }
 
 :root[data-theme="light"] .feature-kanban__connection b {
