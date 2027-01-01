@@ -154,6 +154,7 @@ type GoogleAccount = {
   email: string;
   connectedAt?: number;
   updatedAt?: number;
+  canDisconnect?: boolean;
 };
 type GoogleWorkspaceState = {
   configured: boolean;
@@ -414,6 +415,10 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
   };
 
   const disconnectGoogle = async (account: GoogleAccount) => {
+    if (account.canDisconnect === false) {
+      setError("This permanent team calendar is managed for the workspace and cannot be removed individually.");
+      return;
+    }
     if (
       !window.confirm(
         `Disconnect ${account.email}? This removes Deep Canvas access but does not delete any Google Calendar events.`,
@@ -809,8 +814,9 @@ export function AgentSettings({ section }: { section: AgentSettingsSection }) {
               <strong>Included, with private authorization</strong>
               <p>
                 These tools are available to every user automatically. Email and
-                calendar data remain unavailable until that individual connects
-                Google, and are never shared across tenants.
+                personal calendar data remain unavailable until that individual connects
+                Google. Administrators may approve team calendars for members of one
+                workspace; Gmail and Google access are never shared across tenants.
               </p>
             </div>
           </div>

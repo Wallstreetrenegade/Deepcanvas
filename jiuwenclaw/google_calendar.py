@@ -37,6 +37,36 @@ def _config() -> dict[str, str]:
     }
 
 
+def _shared_calendar_config() -> dict[str, tuple[str, ...]]:
+    """Return the explicit team-to-calendar allowlist.
+
+    Shared access is limited to Calendar operations. Gmail continues to use
+    only the current user's own OAuth grants.
+    """
+    raw = os.getenv("GOOGLE_TEAM_SHARED_CALENDARS_JSON", "").strip()
+    if not raw or len(raw) > 20000:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    result: dict[str, tuple[str, ...]] = {}
+    for raw_team_id, raw_emails in list(payload.items())[:100]:
+        team_id = str(raw_team_id or "").strip()
+        if not team_id or not isinstance(raw_emails, list):
+            continue
+        emails = tuple(dict.fromkeys(
+            str(value or "").strip().lower()
+            for value in raw_emails[:20]
+            if "@" in str(value or "") and "\r" not in str(value) and "\n" not in str(value)
+        ))
+        if emails:
+            result[team_id] = emails
+    return result
+
+
 def _require_config() -> dict[str, str]:
     config = _config()
     if not all(config.values()):
@@ -231,6 +261,68 @@ def _backfill_connection_emails(user_id: str) -> None:
             continue
 
 
+def _calendar_accounts(user_id: str) -> list[dict[str, Any]]:
+    """Return calendar grants available to a user, with team isolation.
+
+    Explicitly configured team calendars are selected first and deduplicated
+    by email. The team's owner grant is preferred so every member receives a
+    stable routed connection id. Personal Gmail grants are never shared.
+    """
+    from jiuwenclaw import team_up
+
+    shared_config = _shared_calendar_config()
+    shared_accounts: list[dict[str, Any]] = []
+    personal_accounts: list[dict[str, Any]] = []
+    shared_emails: set[str] = set()
+    with auth._connection() as con:  # noqa: SLF001
+        _schema(con)
+        team_up._ensure_schema(con)  # noqa: SLF001
+        for team_id, emails in shared_config.items():
+            team = con.execute(
+                """SELECT t.id,t.name,t.owner_user_id FROM teams t
+                   JOIN team_members current_member ON current_member.team_id=t.id
+                   WHERE t.id=? AND current_member.user_id=? LIMIT 1""",
+                (team_id, user_id),
+            ).fetchone()
+            if not team:
+                continue
+            for email in emails:
+                row = con.execute(
+                    """SELECT g.id,g.user_id,g.email,g.created_at,g.updated_at
+                       FROM google_calendar_connections g
+                       JOIN team_members connection_owner
+                         ON connection_owner.user_id=g.user_id AND connection_owner.team_id=?
+                       WHERE lower(g.email)=lower(?)
+                       ORDER BY CASE WHEN g.user_id=? THEN 0 ELSE 1 END,g.created_at,g.id
+                       LIMIT 1""",
+                    (team_id, email, team["owner_user_id"]),
+                ).fetchone()
+                if not row:
+                    continue
+                normalized_email = str(row["email"] or email).strip().lower()
+                shared_emails.add(normalized_email)
+                shared_accounts.append({
+                    "id": str(row["id"]), "email": normalized_email,
+                    "ownerUserId": str(row["user_id"]), "createdAt": int(row["created_at"]),
+                    "updatedAt": int(row["updated_at"]), "isShared": True,
+                    "teamId": str(team["id"]), "teamName": str(team["name"]),
+                })
+        for row in con.execute(
+            """SELECT id,user_id,email,created_at,updated_at
+               FROM google_calendar_connections WHERE user_id=? ORDER BY created_at,id""",
+            (user_id,),
+        ).fetchall():
+            email = str(row["email"] or "Google account").strip()
+            if email.lower() in shared_emails:
+                continue
+            personal_accounts.append({
+                "id": str(row["id"]), "email": email, "ownerUserId": user_id,
+                "createdAt": int(row["created_at"]), "updatedAt": int(row["updated_at"]),
+                "isShared": False, "teamId": "", "teamName": "",
+            })
+    return [*shared_accounts, *personal_accounts]
+
+
 def connection_state() -> dict[str, Any]:
     user = auth.require_current_user()
     _backfill_connection_emails(user["id"])
@@ -243,9 +335,24 @@ def connection_state() -> dict[str, Any]:
         capabilities = con.execute("SELECT scopes FROM google_workspace_capabilities WHERE user_id=?", (user["id"],)).fetchone()
     scopes = str(capabilities["scopes"] if capabilities else "")
     accounts = [{"id": row["id"], "email": row["email"] or "Google account",
-                 "connectedAt": row["created_at"], "updatedAt": row["updated_at"]} for row in rows]
+                 "connectedAt": row["created_at"], "updatedAt": row["updated_at"],
+                 "isShared": False, "canDisconnect": True} for row in rows]
+    calendar_accounts = _calendar_accounts(user["id"])
+    shared_calendars = [{
+        "id": account["id"], "email": account["email"],
+        "connectedAt": account["createdAt"], "updatedAt": account["updatedAt"],
+        "isShared": True, "canDisconnect": False,
+        "teamId": account["teamId"], "teamName": account["teamName"],
+    } for account in calendar_accounts if account["isShared"]]
+    managed_connection_ids = {account["id"] for account in shared_calendars}
+    for account in accounts:
+        if account["id"] in managed_connection_ids:
+            account["canDisconnect"] = False
     return {"configured": all(_config().values()), "connected": bool(accounts),
-            "email": accounts[0]["email"] if accounts else "", "accounts": accounts,
+            "calendarConnected": bool(calendar_accounts),
+            "calendarAccountCount": len(calendar_accounts),
+            "email": accounts[0]["email"] if accounts else (shared_calendars[0]["email"] if shared_calendars else ""),
+            "accounts": accounts, "sharedCalendars": shared_calendars,
             "emailComposeEnabled": "gmail.compose" in scopes}
 
 
@@ -349,6 +456,39 @@ def _access_token(user_id: str, connection_id: str | None = None) -> str:
         return access
 
 
+def _calendar_access_token(user_id: str, connection_id: str | None = None) -> str:
+    """Resolve a personal or explicitly team-shared Calendar grant."""
+    if connection_id:
+        with auth._connection() as con:  # noqa: SLF001
+            _schema(con)
+            personal = con.execute(
+                "SELECT 1 FROM google_calendar_connections WHERE user_id=? AND id=?",
+                (user_id, connection_id),
+            ).fetchone()
+        if personal:
+            return _access_token(user_id, connection_id)
+        account = next((item for item in _calendar_accounts(user_id) if item["id"] == connection_id), None)
+        if not account:
+            raise auth.AuthError("Google Calendar connection is not available in this workspace.", "GOOGLE_CALENDAR_NOT_CONNECTED")
+        return _access_token(str(account["ownerUserId"]), str(account["id"]))
+    accounts = _calendar_accounts(user_id)
+    if accounts:
+        account = accounts[0]
+        return _access_token(str(account["ownerUserId"]), str(account["id"]))
+    return _access_token(user_id)
+
+
+def _calendar_connection_id(user_id: str, account_email: str = "") -> str | None:
+    accounts = _calendar_accounts(user_id)
+    requested_email = str(account_email or "").strip().lower()
+    if requested_email:
+        account = next((item for item in accounts if str(item["email"]).lower() == requested_email), None)
+        if not account:
+            raise auth.AuthError(f"Google Calendar {account_email} is not connected.", "GOOGLE_ACCOUNT_NOT_CONNECTED")
+        return str(account["id"])
+    return str(accounts[0]["id"]) if accounts else None
+
+
 def _normalize_calendar_range(
     time_min: str,
     time_max: str,
@@ -386,20 +526,19 @@ def _normalize_calendar_range(
 def _raw_events(user_id: str, time_min: str, time_max: str, max_results: int = 500) -> list[dict[str, Any]]:
     normalized_min, normalized_max = _normalize_calendar_range(time_min, time_max)
     query = urllib.parse.urlencode({"timeMin": normalized_min, "timeMax": normalized_max, "singleEvents": "true", "orderBy": "startTime", "maxResults": max(1, min(max_results, 2500))})
-    with auth._connection() as con:  # noqa: SLF001
-        _schema(con)
-        accounts = con.execute("SELECT id,email FROM google_calendar_connections WHERE user_id=? ORDER BY created_at,id", (user_id,)).fetchall()
+    accounts = _calendar_accounts(user_id)
     if not accounts:
         raise auth.AuthError("Connect Google Calendar first.", "GOOGLE_CALENDAR_NOT_CONNECTED")
     events: list[dict[str, Any]] = []
     for account in accounts:
-        token = _access_token(user_id, account["id"])
+        token = _access_token(str(account["ownerUserId"]), str(account["id"]))
         payload = _request(f"https://www.googleapis.com/calendar/v3/calendars/primary/events?{query}", token=token)
         for event in payload.get("items", []):
             if isinstance(event, dict) and event.get("status") != "cancelled":
                 event = dict(event)
                 event["_deepcanvas_connection_id"] = account["id"]
                 event["_deepcanvas_account_email"] = account["email"]
+                event["_deepcanvas_shared_calendar"] = bool(account["isShared"])
                 events.append(event)
     return events
 
@@ -435,6 +574,7 @@ def _event_item(event: dict[str, Any]) -> dict[str, Any] | None:
         "isRecurring": bool(recurring_event_id or event.get("recurrence")),
         "googleRecurringEventId": routed_recurring_id,
         "googleConnectionId": connection_id, "googleAccountEmail": event.get("_deepcanvas_account_email") or "",
+        "googleSharedCalendar": bool(event.get("_deepcanvas_shared_calendar")),
         "createdAt": event.get("created") or "", "updatedAt": event.get("updated") or "",
     }
 
@@ -449,7 +589,7 @@ def _routed_event_id(value: str) -> tuple[str | None, str]:
 
 
 def _account_token(user_id: str, connection_id: str | None) -> str:
-    return _access_token(user_id, connection_id) if connection_id else _access_token(user_id)
+    return _calendar_access_token(user_id, connection_id)
 
 
 def list_events(time_min: str, time_max: str) -> dict[str, Any]:
@@ -464,6 +604,14 @@ def disconnect_account(connection_id: str) -> dict[str, Any]:
     connection_id = str(connection_id or "").strip()
     if not connection_id:
         raise ValueError("A Google account connection is required")
+    if any(
+        account["isShared"] and account["id"] == connection_id
+        for account in _calendar_accounts(user["id"])
+    ):
+        raise auth.AuthError(
+            "This is a permanent team calendar and cannot be removed from an individual account.",
+            "GOOGLE_TEAM_CALENDAR_MANAGED",
+        )
     with auth._connection() as con:  # noqa: SLF001
         _schema(con)
         row = con.execute(
@@ -911,6 +1059,12 @@ def suggest_open_slots(params: dict[str, Any]) -> dict[str, Any]:
 def create_event(params: dict[str, Any]) -> dict[str, Any]:
     user = auth.require_current_user()
     connection_id = str(params.get("googleConnectionId") or "").strip() or None
+    if not connection_id:
+        connection_id = _calendar_connection_id(user["id"])
+    selected_account = next(
+        (item for item in _calendar_accounts(user["id"]) if item["id"] == connection_id),
+        None,
+    ) if connection_id else None
     token = _account_token(user["id"], connection_id)
     start, end = _event_times(params)
     if (not bool(params.get("allDay", True)) and bool(params.get("checkConflicts", False))
@@ -935,6 +1089,9 @@ def create_event(params: dict[str, Any]) -> dict[str, Any]:
         event = _json_request(f"https://www.googleapis.com/calendar/v3/calendars/primary/events{query}", token, payload)
         if connection_id:
             event["_deepcanvas_connection_id"] = connection_id
+        if selected_account:
+            event["_deepcanvas_account_email"] = selected_account["email"]
+            event["_deepcanvas_shared_calendar"] = bool(selected_account["isShared"])
         _sync_event_sources(params, event)
         _audit_calendar(user["id"], "create", str(event.get("id") or ""), payload["summary"], "success",
                         "crm" if params.get("leadId") else "kanban" if params.get("taskId") else "",

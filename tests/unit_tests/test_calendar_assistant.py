@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from jiuwenclaw import auth, google_calendar
+from jiuwenclaw import auth, google_calendar, team_up
 
 
 @pytest.fixture()
@@ -141,3 +143,105 @@ def test_create_event_blocks_conflicts_without_explicit_override(monkeypatch, us
         auth.reset_current_user(context)
     assert result["ok"] is False
     assert result["conflictDetected"] is True
+
+
+def test_configured_team_calendar_is_shared_without_sharing_gmail(monkeypatch, tmp_path):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(auth, "_db_path", lambda: tmp_path / "auth.db")
+    owner = auth.signup("owner@example.com", "correct-horse-owner", "Owner")["user"]
+    duplicate = auth.signup("duplicate@example.com", "correct-horse-duplicate", "Duplicate")["user"]
+    teammate = auth.signup("teammate@example.com", "correct-horse-teammate", "Teammate")["user"]
+    outsider = auth.signup("outsider@example.com", "correct-horse-outsider", "Outsider")["user"]
+
+    with auth._connection() as con:  # noqa: SLF001
+        team_up._ensure_schema(con)  # noqa: SLF001
+        google_calendar._schema(con)  # noqa: SLF001
+        team_id = str(con.execute(
+            "SELECT team_id FROM team_members WHERE user_id=? ORDER BY joined_at LIMIT 1",
+            (owner["id"],),
+        ).fetchone()["team_id"])
+        now = 1_700_000_000
+        for user in (duplicate, teammate):
+            con.execute(
+                "INSERT OR IGNORE INTO team_members(team_id,user_id,role,joined_at) VALUES(?,?,?,?)",
+                (team_id, user["id"], "member", now),
+            )
+        con.execute(
+            """INSERT INTO google_calendar_connections
+               (id,user_id,access_token,refresh_token,expires_at,email,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("owner-calendar", owner["id"], "encrypted", "encrypted", now + 7200,
+             "support@kairostechnologylabs.com", now, now),
+        )
+        con.execute(
+            """INSERT INTO google_calendar_connections
+               (id,user_id,access_token,refresh_token,expires_at,email,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("owner-calendar-two", owner["id"], "encrypted", "encrypted", now + 7200,
+             "support@theaielite.com", now + 1, now + 1),
+        )
+        con.execute(
+            """INSERT INTO google_calendar_connections
+               (id,user_id,access_token,refresh_token,expires_at,email,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("duplicate-calendar", duplicate["id"], "encrypted", "encrypted", now + 7200,
+             "support@kairostechnologylabs.com", now - 100, now),
+        )
+        con.commit()
+
+    monkeypatch.setenv("GOOGLE_TEAM_SHARED_CALENDARS_JSON", json.dumps({
+        team_id: ["support@kairostechnologylabs.com", "support@theaielite.com"],
+    }))
+    token_calls = []
+    monkeypatch.setattr(
+        google_calendar,
+        "_access_token",
+        lambda user_id, connection_id=None: token_calls.append((user_id, connection_id)) or "team-token",
+    )
+
+    context = auth.set_current_user(teammate)
+    try:
+        state = google_calendar.connection_state()
+        assert state["connected"] is False
+        assert state["calendarConnected"] is True
+        assert state["calendarAccountCount"] == 2
+        assert len(state["sharedCalendars"]) == 2
+        shared = next(
+            account for account in state["sharedCalendars"]
+            if account["email"] == "support@kairostechnologylabs.com"
+        )
+        assert shared["teamName"]
+        assert {key: shared[key] for key in shared if key != "teamName"} == {
+            "id": "owner-calendar", "email": "support@kairostechnologylabs.com",
+            "connectedAt": now, "updatedAt": now, "isShared": True,
+            "canDisconnect": False, "teamId": team_id,
+        }
+        assert google_calendar._calendar_connection_id(  # noqa: SLF001
+            teammate["id"], "support@kairostechnologylabs.com"
+        ) == "owner-calendar"
+        assert google_calendar._calendar_access_token(teammate["id"], "owner-calendar") == "team-token"  # noqa: SLF001
+        assert token_calls == [(owner["id"], "owner-calendar")]
+        assert google_calendar._gmail_accounts(teammate["id"]) == []  # noqa: SLF001
+        with pytest.raises(auth.AuthError, match="permanent team calendar"):
+            google_calendar.disconnect_account("owner-calendar")
+        with pytest.raises(auth.AuthError, match="permanent team calendar"):
+            google_calendar.disconnect_account("owner-calendar-two")
+    finally:
+        auth.reset_current_user(context)
+
+    context = auth.set_current_user(owner)
+    try:
+        with pytest.raises(auth.AuthError, match="permanent team calendar"):
+            google_calendar.disconnect_account("owner-calendar")
+    finally:
+        auth.reset_current_user(context)
+
+    context = auth.set_current_user(outsider)
+    try:
+        state = google_calendar.connection_state()
+        assert state["calendarConnected"] is False
+        assert state["sharedCalendars"] == []
+        with pytest.raises(auth.AuthError, match="not available"):
+            google_calendar._calendar_access_token(outsider["id"], "owner-calendar")  # noqa: SLF001
+    finally:
+        auth.reset_current_user(context)

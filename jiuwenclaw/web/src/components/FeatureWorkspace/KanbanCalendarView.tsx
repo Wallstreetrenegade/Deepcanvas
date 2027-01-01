@@ -9,8 +9,11 @@ import {
 interface GoogleCalendarState {
   configured: boolean;
   connected: boolean;
+  calendarConnected?: boolean;
+  calendarAccountCount?: number;
   email?: string;
-  accounts?: Array<{ id: string; email: string }>;
+  accounts?: Array<{ id: string; email: string; canDisconnect?: boolean }>;
+  sharedCalendars?: Array<{ id: string; email: string; teamId: string; teamName: string; canDisconnect: false }>;
 }
 
 interface CalendarDraft {
@@ -88,7 +91,17 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
   const [draft, setDraft] = useState<CalendarDraft | null>(null);
   const [google, setGoogle] = useState<GoogleCalendarState>({ configured: false, connected: false });
   const [syncing, setSyncing] = useState(false);
+  const [disconnecting, setDisconnecting] = useState('');
   const [message, setMessage] = useState('');
+  const calendarConnected = google.calendarConnected ?? google.connected;
+  const sharedCalendarEmails = useMemo(
+    () => new Set((google.sharedCalendars || []).map((account) => account.email.toLowerCase())),
+    [google.sharedCalendars],
+  );
+  const removableAccounts = useMemo(
+    () => (google.accounts || []).filter((account) => !sharedCalendarEmails.has(account.email.toLowerCase())),
+    [google.accounts, sharedCalendarEmails],
+  );
 
   const loadGoogleState = async () => {
     try {
@@ -168,6 +181,21 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
     }
   };
 
+  const disconnectGoogle = async (account: { id: string; email: string }) => {
+    if (!window.confirm(`Remove ${account.email} from Deep Canvas? Existing Google Calendar events will not be deleted.`)) return;
+    setDisconnecting(account.id);
+    setMessage('');
+    try {
+      await calendarHttp<{ ok: boolean }>(`/api/integrations/google-calendar/connections/${encodeURIComponent(account.id)}`, 'DELETE');
+      await loadGoogleState();
+      setMessage(`${account.email} removed. Existing Google Calendar events were not deleted.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Google Calendar could not be removed.');
+    } finally {
+      setDisconnecting('');
+    }
+  };
+
   const saveDraft = async () => {
     if (!draft?.title.trim() || !draft.date) return;
     if (!draft.allDay && (!draft.startTime || !draft.endTime || draft.endTime <= draft.startTime)) {
@@ -178,7 +206,7 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
       updateItem(draft.id, { ...draft, title: draft.title.trim() });
     } else {
       const created = addItem(draft);
-      if (created && google.connected) {
+      if (created && calendarConnected) {
         try {
           const googleEvent = await webRequest<{ googleEventId: string; googleHtmlLink: string }>('calendar.google.create', { ...draft, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, { timeoutMs: 30000 });
           updateItem(created.id, googleEvent);
@@ -204,9 +232,9 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
           <button className="feature-kanban__ghost-button" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}>Previous</button>
           <button className="feature-kanban__ghost-button" onClick={() => setMonth(new Date(new Date().getFullYear(), new Date().getMonth(), 1))}>Today</button>
           <button className="feature-kanban__ghost-button" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}>Next</button>
-          {google.connected ? (
+          {calendarConnected ? (
             <>
-              <button className="feature-kanban__primary-button" disabled={syncing} onClick={() => void syncGoogle()}>{syncing ? 'Syncing...' : `Sync ${google.accounts?.length || 1} Google account${(google.accounts?.length || 1) === 1 ? '' : 's'}`}</button>
+              <button className="feature-kanban__primary-button" disabled={syncing} onClick={() => void syncGoogle()}>{syncing ? 'Syncing...' : `Sync ${google.calendarAccountCount || 1} Google calendar${(google.calendarAccountCount || 1) === 1 ? '' : 's'}`}</button>
               <button className="feature-kanban__ghost-button" disabled={!google.configured} onClick={() => void connectGoogle()}>Add Google account</button>
             </>
           ) : (
@@ -217,7 +245,16 @@ export function KanbanCalendarView({ onExit }: { onExit: () => void }) {
       </div>
 
       {message ? <div className="feature-kanban__calendar-message">{message}</div> : null}
-      {google.connected && google.accounts?.length ? <div className="feature-kanban__calendar-message">Connected calendars: {google.accounts.map((account) => account.email).join(', ')}. Disconnect accounts in Settings &gt; Connections.</div> : null}
+      {calendarConnected ? <div className="feature-kanban__connections" aria-label="Connected Google calendars">
+        {(google.sharedCalendars || []).map((account) => <div className="feature-kanban__connection" key={`shared-${account.teamId}-${account.id}`}>
+          <span><strong>{account.email}</strong><small>{account.teamName} team calendar · Available to every team member</small></span>
+          <b>Team calendar</b>
+        </div>)}
+        {removableAccounts.map((account) => <div className="feature-kanban__connection" key={account.id}>
+          <span><strong>{account.email}</strong><small>Your Google Calendar connection</small></span>
+          <button type="button" disabled={disconnecting === account.id} onClick={() => void disconnectGoogle(account)}>{disconnecting === account.id ? 'Removing…' : 'Remove'}</button>
+        </div>)}
+      </div> : null}
       {!google.configured ? <div className="feature-kanban__calendar-message">Built-in calendar is ready. Google connection requires server credentials before the first connection.</div> : null}
 
       <div className="feature-kanban__calendar-weekdays">

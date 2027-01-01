@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { webRequest } from "../../services/webClient";
 
-type GoogleAccount = { id: string; email: string };
+type GoogleAccount = { id: string; email: string; canDisconnect?: boolean };
 type GoogleState = {
   configured: boolean;
   connected: boolean;
@@ -836,12 +836,12 @@ export function ConnectionsPanel({
                             <small>Calendar and Gmail connected</small>
                           </span>
                           <button
-                            disabled={disconnectingGoogle === account.id}
+                            disabled={disconnectingGoogle === account.id || account.canDisconnect === false}
                             onClick={() => onDisconnectGoogle(account)}
                           >
                             {disconnectingGoogle === account.id
                               ? "Disconnecting…"
-                              : "Disconnect"}
+                              : account.canDisconnect === false ? "Team managed" : "Remove"}
                           </button>
                         </div>
                       ))

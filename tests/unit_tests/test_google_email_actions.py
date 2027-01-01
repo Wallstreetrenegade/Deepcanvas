@@ -11,7 +11,7 @@ def _users(monkeypatch, tmp_path):
     monkeypatch.setattr(auth, "_db_path", lambda: tmp_path / "auth.db")
     first = auth.signup("first@example.com", "correct-horse-first", "First")["user"]
     second = auth.signup("second@example.com", "correct-horse-second", "Second")["user"]
-    monkeypatch.setattr(google_calendar, "_require_email_compose", lambda user_id: "access-token")
+    monkeypatch.setattr(google_calendar, "_require_email_compose", lambda user_id, connection_id=None: "access-token")
     monkeypatch.setattr(storage, "agent_get_attachment", lambda file_id: {
         "id": file_id, "name": "proposal.txt", "mimeType": "text/plain", "content": b"proposal",
     })

@@ -746,6 +746,16 @@
 .feature-kanban__calendar-toolbar { justify-content: space-between; margin-bottom: 0.65rem; }
 .feature-kanban__calendar-actions { flex-wrap: wrap; justify-content: flex-end; }
 .feature-kanban__calendar-message { color: var(--muted); font-size: 0.73rem; margin: 0 0 0.55rem; }
+.feature-kanban__connections { display: flex; flex-wrap: wrap; gap: .45rem; margin: 0 0 .65rem; }
+.feature-kanban__connection { display: flex; align-items: center; gap: .65rem; min-width: min(19rem, 100%); padding: .48rem .58rem; border: 1px solid var(--border); border-radius: .55rem; background: color-mix(in oklab, var(--card) 88%, black); }
+.feature-kanban__connection > span { min-width: 0; display: grid; gap: .08rem; }
+.feature-kanban__connection strong, .feature-kanban__connection small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.feature-kanban__connection strong { color: var(--text-strong); font-size: .72rem; }
+.feature-kanban__connection small { color: var(--muted); font-size: .62rem; }
+.feature-kanban__connection b { margin-left: auto; padding: .25rem .45rem; border-radius: 999px; background: color-mix(in oklab, #4285f4 18%, var(--panel)); color: #68a2ff; font-size: .61rem; white-space: nowrap; }
+.feature-kanban__connection button { margin-left: auto; padding: .32rem .52rem; border: 1px solid color-mix(in oklab, #ef4444 55%, var(--border)); border-radius: .42rem; background: transparent; color: #f87171; cursor: pointer; font-size: .66rem; font-weight: 800; }
+.feature-kanban__connection button:hover { background: color-mix(in oklab, #ef4444 12%, transparent); }
+.feature-kanban__connection button:disabled { cursor: wait; opacity: .55; }
 .feature-kanban__calendar-weekdays, .feature-kanban__calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .feature-kanban__calendar-weekdays { color: var(--muted); font-size: 0.68rem; font-weight: 800; text-align: center; text-transform: uppercase; }
 .feature-kanban__calendar-weekdays > div { padding: 0.4rem; }
@@ -951,6 +961,16 @@
 
 :root[data-theme="light"] .feature-kanban__calendar-message {
   color: #455a74;
+}
+
+:root[data-theme="light"] .feature-kanban__connection {
+  border-color: #cbd5e1;
+  background: #ffffff;
+}
+
+:root[data-theme="light"] .feature-kanban__connection b {
+  background: #e8f1ff;
+  color: #1d4ed8;
 }
 
 :root[data-theme="light"] .feature-kanban__calendar-weekdays {
