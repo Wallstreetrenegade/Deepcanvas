@@ -308,7 +308,11 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
     const edge = 8;
     return {
       left: Math.min(Math.max(edge, left), Math.max(edge, window.innerWidth - rect.width - edge)),
-      top: Math.min(Math.max(edge, top), Math.max(edge, window.innerHeight - rect.height - edge)),
+      // Keep the draggable header reachable instead of requiring the entire
+      // tall phone workspace to remain visible. When the phone is nearly as
+      // tall as the viewport, whole-panel clamping makes vertical drag appear
+      // completely stuck.
+      top: Math.min(Math.max(edge, top), Math.max(edge, window.innerHeight - 56)),
     };
   };
 
@@ -769,7 +773,7 @@ export function Dialer({ disabled = false }: { disabled?: boolean }) {
       const edge = 8;
       setPhonePosition((current) => current ? {
         left: Math.min(Math.max(edge, current.left), Math.max(edge, window.innerWidth - rect.width - edge)),
-        top: Math.min(Math.max(edge, current.top), Math.max(edge, window.innerHeight - rect.height - edge)),
+        top: Math.min(Math.max(edge, current.top), Math.max(edge, window.innerHeight - 56)),
       } : current);
     };
     window.addEventListener("resize", keepPhoneInViewport);
